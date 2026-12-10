@@ -1,0 +1,41 @@
+# Test vectors for the embedded processor sets (README.md, "Processor sets"). Hand-maintained.
+# The datasheets print bit diagrams but no assembled bytes: each hex value here was worked out
+# from the cited figure, independently of instructions.tsv. SETCFG [DE, F, I] is the syntax of
+# 32CG160DS pdf 50. The BB option and TBITS syntax is CG16PRS 2-11, 2-43 (pdf 20, 52).
+# status 'vector': must decode as source under cpu. 'undefined': must not decode under cpu.
+source	hex	cpu	citation	status
+BBAND	0E 2B 01	32CG16	32CG160DS pdf 27, figure 2-28, table 2-6	vector
+BBAND DA, -S	0E AB 03	32CG16	32CG160DS pdf 27	vector
+BBAND -S	0E AB 01	32CG16	CG16PRS 2-18 (pdf 27), the manual's own example	vector
+BBOR	0E 19 00	32CG16	32CG160DS pdf 27	vector
+BBOR DA	0E 19 02	32CG16	32CG160DS pdf 27	vector
+BBOR -S	0E 99 00	32CG16	32CG160DS pdf 27	vector
+BBXOR -S, DA	0E B9 02	32CG16	32CG160DS pdf 27	vector
+BBSTOD	0E 11 00	32CG16	32CG160DS pdf 27	vector
+BBFOR	0E 31 00	32CG16	32CG160DS pdf 27	vector
+BITWT	0E 21 00	32CG16	32CG160DS pdf 27, figure 2-29	vector
+EXTBLT	0E 17 00	32CG16	32CG160DS pdf 28, figure 2-30	vector
+MOVMPB	0E 1C 00	32CG16	32CG160DS pdf 28, figure 2-31	vector
+MOVMPW	0E 1D 00	32CG16	32CG160DS pdf 28	vector
+MOVMPD	0E 1F 00	32CG16	32CG160DS pdf 28	vector
+TBITS 0	0E 27 00	32CG16	32CG160DS pdf 28, figure 2-32	vector
+TBITS 1	0E A7 00	32CG16	32CG160DS pdf 28	vector
+SBITS	0E 37 00	32CG16	32CG160DS pdf 29, figure 2-33	vector
+SBITPS	0E 2F 00	32CG16	32CG160DS pdf 29, figure 2-34	vector
+SETCFG [DE, F, I]	0E 8B 81	32CG160	32CG160DS pdf 50; bit 23, pdf 87	vector
+SETCFG [F, I]	0E 8B 01	32CG160	32CG160DS pdf 87	vector
+SETCFG [DE]	0E 0B 80	32CG16	DE is the CG160's (32CG160DS pdf 87)	undefined
+SETCFG [DE]	0E 0B 80	32016	bit 23 is 0 on the baseline (ISR 5-146)	undefined
+BBOR	0E 19 00	32016	format 5 op 0110 traps on the baseline (32C032DS 61)	undefined
+LMR SC, R0	1E 0B 04	32CG16	format 14 traps (32CG160DS pdf 88)	undefined
+RDVAL R0	1E 03 00	32CG160	format 14 traps (32CG160DS pdf 88)	undefined
+MOVSUB R0, R0	AE 0C 00	32CG16	format 8 ops 110, 111 trap (32CG160DS pdf 87)	undefined
+MULWD R0, R0	8E 03 00	32GX320	32GX320DS pdf 103, figure C-3	vector
+MULWD 4660, R0	8E 03 A0 12 34	32GX320	word immediate although i = 11 (32GX320DS pdf 103)	vector
+CMULD R1, 4(SP)	8E 47 0E 04	32GX320	32GX320DS pdf 103, figure C-4	vector
+CMACD R0, R0	8E 0B 00	32GX320	32GX320DS pdf 104, figure C-5	vector
+MACTD R0, R0	8E 0F 00	32GX320	32GX320DS pdf 104, figure C-6	vector
+MULWD R0, R0	8E 03 00	32GX32	format 18 traps on the GX32 (32GX32DS pdf 82)	undefined
+RDVAL R0	1E 03 00	32GX32	format 14 holds only CINV (32GX32DS pdf 81)	undefined
+CINV A, D, I, R3	1E A7 1B	32GX32	32GX320DS pdf 102	vector
+MOVSUB R0, R0	AE 0C 00	32GX32	format 8 keeps MOVSU (32GX32DS pdf 80)	vector

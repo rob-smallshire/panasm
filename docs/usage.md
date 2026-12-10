@@ -1,0 +1,123 @@
+# Using panasm
+
+## Installing
+
+panasm is a Python package managed with [uv](https://docs.astral.sh/uv/). From a clone:
+
+```sh
+uv sync
+uv run panasm --help
+```
+
+or install the command with `uv tool install .`.
+
+## Assembling
+
+```sh
+panasm asm hello.s
+```
+
+writes `hello`, the binary, and `hello.inf`, its INF file. The binary is the bytes of the
+program from its load address to its end, with no header. The INF file is one line in the
+traditional format of BBC Micro archives and emulators:
+
+```
+HELLO       00001000 00001000 00000032
+```
+
+that is, the Acorn file name, the load address, the execution address and the length, in hex.
+
+| Option | Meaning |
+|---|---|
+| `-o FILE` | The binary to write. Default: the source without its extension |
+| `--load ADDRESS` | The load address, if the source has no `.org`. Addresses may be written `0x1000`, `&1000`, `H'1000` or in decimal |
+| `--exec ADDRESS\|LABEL` | The execution address. Default: the source's `.entry`, otherwise the load address |
+| `--name NAME` | The Acorn file name. Default: the output's name in upper case. ADFS allows 10 characters |
+| `--no-inf` | Do not write the INF file |
+| `--cpu SET` | The processor set (see `panasm cpus`). Default `32016` |
+| `-l FILE` | Write a listing: each statement's address, bytes and source, then the symbol table |
+| `-I DIR` | Search DIR for `.include` files, after the including file's own directory |
+| `-D NAME[=VALUE]` | Define a numeric symbol, 1 by default, for example `-D ITERATIONS=1000` |
+| `--no-errata` | Do not warn about code that triggers the NS32016 Rev. N's known bugs |
+| `--warnings-as-errors` | Fail on any warning |
+| `--disc IMAGE` | Also put the program on an ADFS disc image |
+| `--boot` | With `--disc`: make the disc run the program on SHIFT-BREAK |
+
+panasm exits with status 0 when it writes its output, and 1 when there are errors, in which
+case it writes nothing.
+
+## Diagnostics
+
+panasm reports every error it can find in one run, not just the first, in source order:
+
+```
+error: the immediate 300 does not fit in 1 byte
+  --> tests.s:15:17
+   |
+15 |         MOVB    300, R0
+   |                 ^^^
+   |
+   = help: a 1-byte immediate holds -128 to 255
+```
+
+Each message names the file, line and column, underlines the text concerned, and where it can
+explains the rule and suggests a fix: a misspelt mnemonic or symbol gets the nearest
+matches, an instruction missing from the selected processor set names the sets that have it,
+and Acorn-style syntax (`=5`, `&1F`) gets the National equivalent. A redefined symbol shows
+both definitions. An error in an included file shows the `.include` that brought it in.
+
+Colour is used when writing to a terminal; `--color` and `--no-color` override this.
+
+## Running programs under Pandora
+
+Pandora is the ROM of Acorn's 32016 second processor. It loads a program from the BBC's filing
+system and starts it at the execution address. It needs no header or file format of its own
+(see ns32k-research, `docs/analysis/pandora-executables.md`).
+
+- Load programs at H'100 or above: Pandora uses H'00 to H'FF. H'1000 is a safe choice.
+- Pandora enters the program with MOD = H'100, so SB comes from the double word at H'100.
+  Either put a module descriptor there, or set SB yourself with `LPRD SB, ...` before using
+  SB-relative addressing.
+- A program called with `*RUN` cannot return to the caller. End it with the system call
+  `OS_EXIT`: `SVC` followed by `.byte 17`.
+- System calls are `SVC` followed by a byte holding the call number. `examples/pandora.inc`
+  names them.
+
+`--disc` puts the program on an ADFS floppy image: `.ads` (160 KB), `.adm` (320 KB) or `.adl`
+(640 KB). The image is created if it does not exist; if it does, the program is added to it,
+replacing any file of the same name. `--boot` writes a `!BOOT` file containing `*RUN NAME` and
+sets the disc's boot option to EXEC, so SHIFT-BREAK runs the program:
+
+```sh
+panasm asm examples/hello.s --disc hello.adl --boot
+```
+
+The same image works in emulators of the BBC Master with a 32016 second processor, and on the
+real machine through a floppy emulator.
+
+To collect several programs on one disc:
+
+```sh
+panasm asm test1.s && panasm asm test2.s
+panasm disc tests.adl test1 test2 --boot TEST1
+```
+
+`panasm disc` reads each program's INF file for its name and addresses. `--new` starts a fresh
+image, and `--title` sets the disc's title. The images are written with
+[oaknut](https://pypi.org/project/oaknut-adfs/), whose `disc` command can also list, extract
+and modify them.
+
+## Using panasm as a library
+
+```python
+from panasm.assembler import Assembler
+from panasm.diagnostics import DiagnosticSink, render
+
+sink = DiagnosticSink()
+result = Assembler("32016", sink=sink).assemble_text(".org H'1000\nMOVQD 3, R0\n")
+if result is None:
+    for diagnostic in sink.diagnostics:
+        print(render(diagnostic))
+else:
+    print(result.origin, result.image.hex(" "))
+```

@@ -1,0 +1,198 @@
+"""The panasm command line."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import click
+
+from panasm import __version__, isa
+from panasm.assembler import Assembler
+from panasm.diagnostics import DiagnosticSink, render, render_summary
+from panasm.expr import K
+from panasm.output import (acorn_name_problem, format_listing, parse_address, read_program, write_binary,
+                           write_disc, write_inf)
+
+
+class AddressType(click.ParamType):
+    name = "address"
+
+    def convert(self, value, param, ctx):
+        if isinstance(value, int):
+            return value
+        try:
+            return parse_address(value)
+        except ValueError as exc:
+            self.fail(str(exc), param, ctx)
+
+
+ADDRESS = AddressType()
+
+
+def _position(diagnostic):
+    """Sort key: diagnostics in source order, those without a location last."""
+    span = diagnostic.span
+    if span is None:
+        return (1, "", 0, 0)
+    return (0, span.source.display_name, span.line, span.start)
+
+
+def _parse_define(text: str) -> tuple[str, int]:
+    name, _, value = text.partition("=")
+    if not name or not (name[0].isalpha() or name[0] in "_.%") or not all(c.isalnum() or c in "_.%" for c in name):
+        raise click.BadParameter(f"'{name}' is not a symbol name", param_hint="'-D'")
+    if name.upper() in isa.RESERVED_WORDS:
+        raise click.BadParameter(f"'{name}' is a reserved word", param_hint="'-D'")
+    if not value:
+        return name, 1
+    try:
+        n = int(value, 0) if not value.startswith("&") else int(value[1:], 16)
+    except ValueError:
+        try:
+            n = parse_address(value)
+        except ValueError:
+            raise click.BadParameter(f"'{value}' is not a number", param_hint="'-D'") from None
+    return name, n
+
+
+@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+@click.version_option(__version__, prog_name="panasm")
+def main():
+    """A modern assembler for the NS32000 family, in National Semiconductor's syntax.
+
+    It produces flat binaries, with INF files carrying their load and execution addresses,
+    and ADFS disc images that run them under Pandora on the Acorn 32016 second processor.
+    """
+
+
+@main.command("asm")
+@click.argument("source_filepath", metavar="SOURCE", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("-o", "--output", "output_filepath", type=click.Path(dir_okay=False, path_type=Path),
+              help="Binary to write. Default: SOURCE without its extension.")
+@click.option("--load", "load_address", type=ADDRESS,
+              help="Load address (0x1000, &1000 or H'1000). Default: the source's first .org.")
+@click.option("--exec", "exec_spec", metavar="ADDRESS|SYMBOL",
+              help="Execution address, or a label. Default: the source's .entry, else the load address.")
+@click.option("--cpu", type=click.Choice(sorted(isa.PROCESSOR_SETS)), default=isa.DEFAULT_PROCESSOR_SET,
+              show_default=True, help="Processor set: which instructions and registers exist.")
+@click.option("--name", "acorn_name", help="Acorn file name in the INF file and on disc. Default: from the output.")
+@click.option("--inf/--no-inf", default=True, show_default=True, help="Write an INF file beside the binary.")
+@click.option("-l", "--listing", "listing_filepath", type=click.Path(dir_okay=False, path_type=Path),
+              help="Write a listing of addresses, bytes and source, with the symbol table.")
+@click.option("-I", "--include-dir", "include_dirpaths", multiple=True,
+              type=click.Path(file_okay=False, path_type=Path), help="Directory to search for .include files.")
+@click.option("-D", "--define", "define_texts", multiple=True, metavar="NAME[=VALUE]",
+              help="Define a numeric symbol (default value 1).")
+@click.option("--errata/--no-errata", default=True, show_default=True,
+              help="Warn about code that triggers known NS32016 Rev. N, NS32081 and NS32082 bugs.")
+@click.option("--warnings-as-errors", is_flag=True, help="Treat warnings as errors.")
+@click.option("--max-errors", default=50, show_default=True, help="Stop after this many errors.")
+@click.option("--disc", "disc_filepath", type=click.Path(dir_okay=False, path_type=Path),
+              help="Also put the program on this ADFS image (.ads, .adm or .adl), creating it if needed.")
+@click.option("--boot", is_flag=True, help="With --disc: make the disc run the program on SHIFT-BREAK.")
+@click.option("--color/--no-color", default=None, help="Colour diagnostics. Default: when writing to a terminal.")
+def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, acorn_name, inf, listing_filepath,
+                include_dirpaths, define_texts, errata, warnings_as_errors, max_errors, disc_filepath, boot, color):
+    """Assemble SOURCE into a flat binary."""
+    color = sys.stderr.isatty() if color is None else color
+    defines = dict(_parse_define(t) for t in define_texts)
+    if boot and not disc_filepath:
+        raise click.UsageError("--boot needs --disc")
+    if output_filepath is None:
+        output_filepath = source_filepath.with_suffix("")
+        if output_filepath == source_filepath:
+            output_filepath = source_filepath.with_name(source_filepath.name + ".bin")
+    acorn_name = acorn_name or output_filepath.stem.upper()
+    if inf or disc_filepath:
+        problem = acorn_name_problem(acorn_name)
+        if problem:
+            raise click.UsageError(f"'{acorn_name}' cannot be an Acorn file name: {problem}. Use --name.")
+
+    sink = DiagnosticSink(max_errors=max_errors, warnings_as_errors=warnings_as_errors)
+    assembler = Assembler(cpu, load_address=load_address, include_dirpaths=list(include_dirpaths),
+                          defines=defines, errata=errata, sink=sink)
+    assembly = assembler.assemble_file(source_filepath)
+
+    def flush():
+        for diagnostic in sorted(sink.diagnostics, key=_position):
+            click.echo(render(diagnostic, color) + "\n", err=True)
+        summary = render_summary(sink, color)
+        if summary:
+            click.echo(summary, err=True)
+
+    if assembly is None:
+        flush()
+        sys.exit(1)
+    if not assembly.origin_given:
+        sink.error("no load address", None,
+                   help="start the source with .org H'1000 (for example), or pass --load 0x1000")
+        flush()
+        sys.exit(1)
+
+    exec_address = assembly.entry if assembly.entry is not None else assembly.origin
+    if exec_spec:
+        try:
+            exec_address = parse_address(exec_spec)
+        except ValueError:
+            sym = assembly.symbols.get(exec_spec)
+            if sym is None or sym.value.kind not in (K.ADDRESS, K.NUMBER):
+                sink.error(f"--exec {exec_spec}: not an address or a label of the program")
+                flush()
+                sys.exit(1)
+            exec_address = sym.value.num
+    if not assembly.origin <= exec_address < max(assembly.end, assembly.origin + 1):
+        sink.warning(f"the execution address H'{exec_address:X} is outside the program "
+                     f"(H'{assembly.origin:X} to H'{assembly.end:X})")
+        if warnings_as_errors:
+            flush()
+            sys.exit(1)
+    flush()
+
+    write_binary(assembly, output_filepath)
+    written = [output_filepath]
+    if inf:
+        written.append(write_inf(output_filepath, acorn_name, assembly.origin, exec_address, len(assembly.image)))
+    if listing_filepath:
+        listing_filepath.write_text(format_listing(assembly))
+        written.append(listing_filepath)
+    if disc_filepath:
+        try:
+            write_disc(disc_filepath, [(acorn_name, assembly.image, assembly.origin, exec_address)],
+                       boot=acorn_name if boot else None)
+        except (ValueError, OSError) as exc:
+            raise click.ClickException(str(exc)) from None
+        written.append(disc_filepath)
+    click.echo(f"{source_filepath}: {len(assembly.image)} bytes at H'{assembly.origin:X}, "
+               f"exec H'{exec_address:X}; wrote {', '.join(str(p) for p in written)}", err=True)
+
+
+@main.command("disc")
+@click.argument("image_filepath", metavar="IMAGE", type=click.Path(dir_okay=False, path_type=Path))
+@click.argument("program_filepaths", metavar="PROGRAM...", nargs=-1, required=True,
+                type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--boot", "boot_name", metavar="NAME", help="Write a !BOOT that runs NAME on SHIFT-BREAK.")
+@click.option("--title", help="Disc title.")
+@click.option("--new", is_flag=True, help="Start a new image, replacing any existing one.")
+def disc_command(image_filepath, program_filepaths, boot_name, title, new):
+    """Put PROGRAMs, with their INF files, on an ADFS floppy IMAGE (.ads, .adm or .adl).
+
+    An existing image is updated: programs of the same name are replaced.
+    """
+    try:
+        programs = [read_program(p) for p in program_filepaths]
+        names = {p[0].upper() for p in programs}
+        if boot_name and boot_name.upper() not in names:
+            raise click.UsageError(f"--boot {boot_name}: no program of that name is being written")
+        write_disc(image_filepath, programs, boot=boot_name, title=title, new=new)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    for name, data, load, exec_address in programs:
+        click.echo(f"{image_filepath}: {name}, {len(data)} bytes, load H'{load:X}, exec H'{exec_address:X}",
+                   err=True)
+
+
+@main.command("cpus")
+def cpus_command():
+    """List the processor sets."""
+    for name, pset in isa.PROCESSOR_SETS.items():
+        click.echo(f"{name:12} {pset.description}")

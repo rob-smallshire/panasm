@@ -1,0 +1,527 @@
+"""The assembler: reads source, lays it out, and produces a flat binary image.
+
+Layout is iterative, as the specification's 4.7 requires. Every displacement starts at the
+shortest size, 1 byte. Each pass assembles the whole program with the symbol values of the
+previous pass and grows any displacement that no longer fits. Displacements never shrink, so
+the passes converge. A final pass, with the converged values, reports diagnostics and produces
+the output.
+"""
+from __future__ import annotations
+
+import re
+import struct
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from panasm import isa
+from panasm.diagnostics import (AssemblyError, Diagnostic, DiagnosticSink, Severity, SourceFile, Span,
+                                TooManyErrors, error, suggest)
+from panasm.encoder import Encoder, minimal_disp_size
+from panasm.expr import K, Cursor, EvalContext, Str, Value, encode_text, evaluate, number, parse_expression
+from panasm.lexer import T, Token
+from panasm.parser import (ExprOp, MemRelOp, RegOp, RelativeOp, Statement, check_symbol_name, parse_line,
+                           parse_operand)
+
+MAX_PASSES = 50
+MAX_INCLUDE_DEPTH = 32
+
+DATA_DIRECTIVES = {
+    ".BYTE": (1, False), ".WORD": (2, False), ".DOUBLE": (4, False),
+    ".SBYTE": (1, True), ".SWORD": (2, True), ".SDOUBLE": (4, True),
+}
+FLOAT_DIRECTIVES = {".FLOAT": 4, ".LONG": 8}
+BLOCK_DIRECTIVES = {".BLKB": 1, ".BLKW": 2, ".BLKD": 4, ".BLKQ": 8, ".BLKF": 4, ".BLKL": 8}
+IGNORED_DIRECTIVES = {".TITLE", ".SUBTITLE", ".EJECT", ".LIST", ".NOLIST", ".WIDTH", ".STAB", ".STABS",
+                      ".SOURCE", ".ROUTINE", ".ROUTINES", ".BEGINBLK", ".ENDBLK", ".BEGINTYP", ".ENDTYP",
+                      ".BEGINVAR", ".ENDVAR"}
+UNSUPPORTED_DIRECTIVES = {
+    ".STATIC": "static (SB-relative) sections",
+    ".LOC": "frame and stack location scopes",
+    ".PROC": "procedure directives", ".RETURNS": "procedure directives", ".VAR": "procedure directives",
+    ".BEGIN": "procedure directives", ".ENDPROC": "procedure directives",
+    ".MODULE": "modules", ".IMPORT": "imports", ".IMPORTP": "imports", ".EXPORT": "exports",
+    ".EXPORTP": "exports", ".COMM": "common blocks", ".FIELD": "bit fields",
+}
+OTHER_DIRECTIVES = {".ALIGN", ".ORG", ".EQU", ".ENTRY", ".INCLUDE", ".DSECT", ".ENDSEG", ".PROGRAM"}
+
+
+@dataclass
+class Symbol:
+    name: str
+    value: Value
+    span: Span | None
+    kind: str  # label, equ or define
+
+
+@dataclass
+class ListingLine:
+    statement: Statement
+    address: int | None
+    data: bytes
+
+
+@dataclass
+class Assembly:
+    """The result of a successful assembly."""
+    origin: int
+    origin_given: bool  # by a load address or .org
+    image: bytes
+    entry: int | None  # from .entry
+    symbols: dict[str, Symbol]
+    listing: list[ListingLine]
+    diagnostics: DiagnosticSink
+
+    @property
+    def end(self) -> int:
+        return self.origin + len(self.image)
+
+
+class Assembler(EvalContext):
+    def __init__(self, cpu: str = isa.DEFAULT_PROCESSOR_SET, *, load_address: int | None = None,
+                 include_dirpaths: list[Path] | None = None, defines: dict[str, int] | None = None,
+                 errata: bool = True, sink: DiagnosticSink | None = None):
+        if cpu not in isa.PROCESSOR_SETS:
+            raise ValueError(f"unknown processor set {cpu!r}")
+        self.pset = isa.PROCESSOR_SETS[cpu]
+        self.load_address = load_address
+        self.include_dirpaths = list(include_dirpaths or [])
+        self.defines = dict(defines or {})
+        self.errata = errata
+        self.sink = sink or DiagnosticSink()
+        self.statements: list[Statement] = []
+        self.memo: dict[tuple[int, int], int] = {}
+        self.prev_symbols: dict[str, Symbol] = {}
+        self._muted = DiagnosticSink(muted=True)
+        self.broken_labels: set[str] = set()
+
+    # --- entry points -------------------------------------------------------------------
+
+    def assemble_file(self, filepath: Path) -> Assembly | None:
+        filepath = Path(filepath)
+        try:
+            text = filepath.read_text(encoding="latin-1")
+        except OSError as exc:
+            self.sink.error(f"cannot read {filepath}: {exc.strerror}")
+            return None
+        return self.assemble_source(SourceFile(str(filepath), text, filepath))
+
+    def assemble_text(self, text: str, name: str = "<input>") -> Assembly | None:
+        return self.assemble_source(SourceFile(name, text))
+
+    def assemble_source(self, source: SourceFile) -> Assembly | None:
+        try:
+            self._load(source, depth=0)
+            for i, stmt in enumerate(self.statements):
+                stmt.index = i
+            for _ in range(MAX_PASSES):
+                symbols = self._run_pass(final=False)
+                converged = not self._grew and symbols == {k: s.value for k, s in self.prev_symbols.items()}
+                self.prev_symbols = self._symbols
+                if converged:
+                    break
+            else:
+                self.sink.error(f"layout did not settle after {MAX_PASSES} passes",
+                                notes=["a .org, .align or .blk directive may depend on a later symbol"])
+                return None
+            self._run_pass(final=True)
+        except TooManyErrors:
+            self.sink.report(Diagnostic(Severity.NOTE, "too many errors; stopping"))
+            return None
+        if self.sink.error_count:
+            return None
+        return Assembly(self.origin, self.origin_given, bytes(self.image), self.entry, self._symbols,
+                        self.listing, self.sink)
+
+    # --- reading source -----------------------------------------------------------------
+
+    def _load(self, source: SourceFile, depth: int) -> None:
+        for line in range(1, len(source.lines) + 1):
+            try:
+                stmt = parse_line(source, line)
+            except AssemblyError as exc:
+                self.sink.report(exc.diagnostic)
+                # Remember a label at the start of the bad line, so that uses of it are not
+                # reported again as undefined.
+                m = re.match(r"\s*([A-Za-z_.%][A-Za-z0-9_.%]*)\s*:", source.line_text(line))
+                if m:
+                    self.broken_labels.add(m.group(1))
+                continue
+            if stmt is None:
+                continue
+            if stmt.op_name == ".INCLUDE":
+                if stmt.labels:
+                    self.sink.error("a label cannot be attached to .include", stmt.labels[0].span)
+                self._include(stmt, depth)
+                continue
+            self.statements.append(stmt)
+
+    def _include(self, stmt: Statement, depth: int) -> None:
+        span = stmt.op.span
+        if len(stmt.operands) != 1 or len(stmt.operands[0]) != 2 or stmt.operands[0][0].kind is not T.STRING:
+            self.sink.error(".include takes one file name in quotes", stmt.operands_span or span,
+                            help='write .include "pandora.inc"')
+            return
+        name_tok = stmt.operands[0][0]
+        if depth >= MAX_INCLUDE_DEPTH:
+            self.sink.error(f"includes are nested more than {MAX_INCLUDE_DEPTH} deep", name_tok.span,
+                            notes=["a file may be including itself"])
+            return
+        here = stmt.source.filepath.parent if stmt.source.filepath else Path.cwd()
+        candidates = [here / name_tok.value] + [d / name_tok.value for d in self.include_dirpaths]
+        for candidate in candidates:
+            if candidate.is_file():
+                text = candidate.read_text(encoding="latin-1")
+                self._load(SourceFile(str(candidate), text, candidate, include_span=name_tok.span), depth + 1)
+                return
+        self.sink.error(f"cannot find the include file '{name_tok.value}'", name_tok.span,
+                        notes=["searched: " + ", ".join(str(c.parent) for c in candidates)],
+                        help="add a directory to search with -I")
+
+    # --- passes -------------------------------------------------------------------------
+
+    def _run_pass(self, final: bool) -> dict[str, Value]:
+        self.final = final
+        self.reporter = self.sink if final else self._muted
+        self._symbols: dict[str, Symbol] = {}
+        self._grew = False
+        self.encoder = Encoder(self)
+        self.image = bytearray()
+        self.listing: list[ListingLine] = []
+        self.origin = self.load_address if self.load_address is not None else 0
+        self.origin_given = self.load_address is not None
+        self.location = self.origin
+        self.entry: int | None = None
+        self.dsect: int | None = None  # the location counter inside a .dsect, or None
+        for name, value in self.defines.items():
+            self._symbols[name] = Symbol(name, number(value), None, "define")
+        for stmt in self.statements:
+            self.stmt = stmt
+            self.slot = 0
+            start = self.location
+            before = len(self.image)
+            try:
+                self._statement(stmt)
+            except AssemblyError as exc:
+                self.reporter.report(exc.diagnostic)
+            if final:
+                self.listing.append(ListingLine(stmt, start if self.dsect is None else None,
+                                                bytes(self.image[before:])))
+        if final and self.dsect is not None:
+            self.sink.error("a .dsect is not closed by .endseg", None)
+        return {k: s.value for k, s in self._symbols.items()}
+
+    def warn(self, message: str, span: Span | None, label: str = "", **kwargs) -> None:
+        self.reporter.report(Diagnostic(Severity.WARNING, message, span, label, **kwargs))
+
+    def report(self, exc: AssemblyError) -> None:
+        self.reporter.report(exc.diagnostic)
+
+    # --- symbols ------------------------------------------------------------------------
+
+    def lookup(self, name: str, span: Span) -> Value:
+        sym = self._symbols.get(name) or self.prev_symbols.get(name)
+        if sym is not None:
+            if self.final and not sym.value.known:
+                raise error(f"'{name}' cannot be resolved", span,
+                            notes=["its definition depends on itself, or on a symbol that is never defined"],
+                            related=[(sym.span, "defined here")] if sym.span else [])
+            return sym.value
+        if self.final and name in self.broken_labels:
+            raise AssemblyError(Diagnostic(Severity.NOTE, f"'{name}' is on a line with an error", span))
+        if self.final:
+            known = list(dict.fromkeys(list(self._symbols) + list(self.prev_symbols)))
+            hint = suggest(name, known, case_insensitive=False) or suggest(name, known)
+            notes = []
+            upper = {k.upper(): k for k in known}
+            if name.upper() in upper and upper[name.upper()] != name:
+                hint = f"symbols are case-sensitive: did you mean '{upper[name.upper()]}'?"
+            raise error(f"undefined symbol '{name}'", span, help=hint, notes=notes)
+        return Value(K.ADDRESS, self.location, known=False)
+
+    def define(self, name: str, value: Value, span: Span, kind: str) -> None:
+        old = self._symbols.get(name)
+        if old is not None:
+            diag = Diagnostic(Severity.ERROR, f"'{name}' is already defined", span, "defined again here")
+            if old.span is not None:
+                diag.related.append((old.span, "first defined here"))
+            else:
+                diag.notes.append("it is defined on the command line with -D")
+            self.reporter.report(diag)
+            return
+        self._symbols[name] = Symbol(name, value, span, kind)
+
+    # --- layout -------------------------------------------------------------------------
+
+    def disp_size(self, value: int, span: Span, forced: int | None, known: bool) -> int:
+        """The size of the next displacement of the current statement (specification 4.7)."""
+        key = (self.stmt.index, self.slot)
+        self.slot += 1
+        if forced:
+            return forced
+        needed = minimal_disp_size(value) if known else 1
+        size = max(self.memo.get(key, 1), needed)
+        if size > self.memo.get(key, 1):
+            self.memo[key] = size
+            self._grew = True
+        return size
+
+    def emit(self, data: bytes, span: Span) -> None:
+        if self.dsect is not None:
+            raise error("a .dsect can only reserve space, not contain data or instructions", span,
+                        help="use .blkb, .blkw, .blkd and so on in a .dsect, and close it with .endseg")
+        self.image += data
+        self.location += len(data)
+
+    # --- statements ---------------------------------------------------------------------
+
+    def _statement(self, stmt: Statement) -> None:
+        name = stmt.op_name
+        if name == ".EQU":
+            self._equ(stmt)
+            return
+        for label in stmt.labels:
+            if self.dsect is not None:
+                self.define(label.name, number(self.dsect), label.span, "label")
+            else:
+                self.define(label.name, Value(K.ADDRESS, self.location), label.span, "label")
+        if stmt.op is None:
+            return
+        if name.startswith("."):
+            self._directive(stmt, name)
+            return
+        if self.dsect is not None:
+            raise error("instructions cannot appear in a .dsect", stmt.op.span,
+                        help="close the .dsect with .endseg first")
+        self.emit(self.encoder.encode(stmt), stmt.op.span)
+
+    def directive_names(self):
+        names = set(DATA_DIRECTIVES) | set(FLOAT_DIRECTIVES) | set(BLOCK_DIRECTIVES) | OTHER_DIRECTIVES
+        return {n.lower() for n in names}
+
+    def _directive(self, stmt: Statement, name: str) -> None:
+        if name in DATA_DIRECTIVES:
+            self._data(stmt, *DATA_DIRECTIVES[name])
+        elif name in FLOAT_DIRECTIVES:
+            self._floats(stmt, FLOAT_DIRECTIVES[name])
+        elif name in BLOCK_DIRECTIVES:
+            self._block(stmt, BLOCK_DIRECTIVES[name])
+        elif name == ".ALIGN":
+            self._align(stmt)
+        elif name == ".ORG":
+            self._org(stmt)
+        elif name == ".ENTRY":
+            self._entry(stmt)
+        elif name == ".DSECT":
+            self._dsect(stmt)
+        elif name == ".ENDSEG":
+            self._no_operands(stmt)
+            if self.dsect is None:
+                raise error(".endseg without a .dsect", stmt.op.span)
+            self.dsect = None
+        elif name == ".PROGRAM":
+            self._no_operands(stmt)  # all code is program-relative already
+        elif name in IGNORED_DIRECTIVES:
+            pass
+        elif name in UNSUPPORTED_DIRECTIVES:
+            raise error(f"{stmt.op.text} is not supported yet", stmt.op.span,
+                        notes=[f"panasm produces flat binaries, and does not yet implement {UNSUPPORTED_DIRECTIVES[name]}"])
+        else:
+            raise error(f"unknown directive '{stmt.op.text}'", stmt.op.span,
+                        help=suggest(stmt.op.text, self.directive_names()))
+
+    def _no_operands(self, stmt: Statement) -> None:
+        if stmt.operands:
+            raise error(f"{stmt.op.text} takes no operands", stmt.operands_span)
+
+    def _expr(self, tokens: list[Token], start: int = 0) -> tuple:
+        """Parse an expression from a token group: (node, cursor)."""
+        cur = Cursor(tokens, start)
+        node = parse_expression(cur)
+        return node, cur
+
+    def _single_expr(self, tokens: list[Token], what: str) -> Value:
+        node, cur = self._expr(tokens)
+        if not cur.at_end():
+            raise error(f"unexpected {cur.tok.describe()} after {what}", cur.tok.span)
+        return evaluate(node, self)
+
+    def _count(self, stmt: Statement, lo: int, hi: int) -> None:
+        n = len(stmt.operands)
+        if not lo <= n <= hi:
+            want = f"{lo}" if lo == hi else f"{lo} to {hi}"
+            raise error(f"{stmt.op.text} takes {want} operand{'s' if hi != 1 else ''}, not {n}",
+                        stmt.operands_span or stmt.op.span)
+
+    def _repeat(self, group: list[Token]) -> tuple[int, int]:
+        """A [count] prefix on a data value: (count, index of the value's first token)."""
+        if not group[0].is_punct("["):
+            return 1, 0
+        cur = Cursor(group, 1)
+        node = parse_expression(cur)
+        cur.expect_punct("]", "after the repeat count")
+        v = evaluate(node, self)
+        if v.known and v.kind is not K.NUMBER:
+            raise error(f"a repeat count must be a number, but this is {v.describe()}", node.span)
+        if v.known and v.num < 0:
+            raise error(f"a repeat count cannot be negative ({v.num})", node.span)
+        return (v.num if v.known else 0), cur.pos
+
+    def _data(self, stmt: Statement, size: int, signed: bool) -> None:
+        self._count(stmt, 1, 10**9)
+        out = bytearray()
+        for group in stmt.operands:
+            count, start = self._repeat(group)
+            first = group[start]
+            if size == 1 and first.kind is T.STRING and group[start + 1].kind is T.END:
+                if not first.value:
+                    raise error("empty string", first.span)
+                out += encode_text(first.value, first.span) * count
+                continue
+            node, cur = self._expr(group, start)
+            if not cur.at_end():
+                raise error(f"unexpected {cur.tok.describe()} in a data value", cur.tok.span,
+                            help="separate values with commas")
+            v = evaluate(node, self)
+            n = 0
+            if v.known:
+                if v.kind not in (K.NUMBER, K.ADDRESS):
+                    hint = "use .float or .long for floating-point data" if v.kind is K.FLOAT else None
+                    raise error(f"{stmt.op.text} needs a number or address, but this is {v.describe()}",
+                                node.span, help=hint)
+                n = v.num
+                lo = -(1 << (8 * size - 1))
+                hi = (1 << (8 * size - 1)) - 1 if signed else (1 << (8 * size)) - 1
+                if not lo <= n <= hi:
+                    raise error(f"{n} does not fit in {size} byte{'s' if size > 1 else ''}", node.span,
+                                help=f"{stmt.op.text} holds {lo} to {hi}")
+            out += (n & ((1 << (8 * size)) - 1)).to_bytes(size, "little") * count
+        self.emit(bytes(out), stmt.op.span)
+
+    def _floats(self, stmt: Statement, size: int) -> None:
+        self._count(stmt, 1, 10**9)
+        out = bytearray()
+        for group in stmt.operands:
+            count, start = self._repeat(group)
+            node, cur = self._expr(group, start)
+            if not cur.at_end():
+                raise error(f"unexpected {cur.tok.describe()} in a data value", cur.tok.span)
+            v = evaluate(node, self)
+            if v.kind is K.FLOAT and v.bits is not None:
+                if v.bits[0] != size:
+                    raise error(f"this bit pattern is {v.bits[0] * 8} bits, but {stmt.op.text} stores {size * 8}",
+                                node.span)
+                data = v.bits[1].to_bytes(size, "little")
+            elif v.kind in (K.FLOAT, K.NUMBER):
+                x = v.flt if v.kind is K.FLOAT else float(v.num)
+                try:
+                    data = struct.pack("<f" if size == 4 else "<d", x)
+                except OverflowError:
+                    raise error(f"{x} is too large for a 32-bit float", node.span) from None
+            else:
+                raise error(f"{stmt.op.text} needs a floating-point value, but this is {v.describe()}", node.span)
+            out += data * count
+        self.emit(bytes(out), stmt.op.span)
+
+    def _block(self, stmt: Statement, unit: int) -> None:
+        self._count(stmt, 0, 1)
+        n = 1
+        if stmt.operands:
+            v = self._single_expr(stmt.operands[0], "the count")
+            if v.known and v.kind is not K.NUMBER:
+                raise error(f"{stmt.op.text}'s count must be a number, but this is {v.describe()}",
+                            stmt.operands_span)
+            n = v.num if v.known else 0
+            if n < 0:
+                raise error(f"{stmt.op.text}'s count cannot be negative ({n})", stmt.operands_span)
+        if self.dsect is not None:
+            self.dsect += n * unit
+        else:
+            self.emit(bytes(n * unit), stmt.op.span)
+
+    def _align(self, stmt: Statement) -> None:
+        self._count(stmt, 1, 2)
+        n = self._single_expr(stmt.operands[0], "the alignment")
+        k = self._single_expr(stmt.operands[1], "the offset") if len(stmt.operands) > 1 else number(0)
+        for v, what in ((n, "alignment"), (k, "offset")):
+            if v.kind is not K.NUMBER:
+                raise error(f"the {what} must be a number", stmt.operands_span)
+        if n.num <= 0:
+            raise error(f"the alignment must be positive, not {n.num}", stmt.operands_span)
+        if self.dsect is not None:
+            self.dsect += (k.num - self.dsect) % n.num
+        else:
+            self.emit(bytes((k.num - self.location) % n.num), stmt.op.span)
+
+    def _org(self, stmt: Statement) -> None:
+        self._count(stmt, 1, 1)
+        v = self._single_expr(stmt.operands[0], "the address")
+        if not v.known:
+            raise error(".org's address must not depend on a later symbol", stmt.operands_span)
+        if v.kind not in (K.NUMBER, K.ADDRESS):
+            raise error(f".org needs an address, but this is {v.describe()}", stmt.operands_span)
+        address = v.num
+        if address < 0 or address >= 1 << 32:
+            raise error(f"the address {address} is outside the 32-bit address space", stmt.operands_span)
+        if not self.image and self.load_address is None and not self.origin_given:
+            # The first .org, before anything is emitted, sets the load address.
+            if self._symbols and any(s.kind == "label" for s in self._symbols.values()):
+                for s in self._symbols.values():
+                    if s.kind == "label" and s.value.kind is K.ADDRESS and s.value.num == self.location:
+                        s.value = Value(K.ADDRESS, address)
+            self.origin = self.location = address
+            self.origin_given = True
+            return
+        if address < self.location:
+            raise error(f".org cannot move backwards, from H'{self.location:X} to H'{address:X}",
+                        stmt.operands_span, notes=[f"the load address is H'{self.origin:X}"])
+        self.emit(bytes(address - self.location), stmt.op.span)
+
+    def _entry(self, stmt: Statement) -> None:
+        self._count(stmt, 1, 1)
+        v = self._single_expr(stmt.operands[0], "the entry point")
+        if v.known and v.kind not in (K.ADDRESS, K.NUMBER):
+            raise error(f".entry needs a label or address, but this is {v.describe()}", stmt.operands_span)
+        if self.entry is not None and self.final:
+            raise error("the entry point is already set by an earlier .entry", stmt.op.span)
+        self.entry = v.num
+
+    def _dsect(self, stmt: Statement) -> None:
+        self._count(stmt, 0, 1)
+        if self.dsect is not None:
+            raise error(".dsect cannot be nested", stmt.op.span)
+        start = 0
+        if stmt.operands:
+            v = self._single_expr(stmt.operands[0], "the starting offset")
+            if v.kind is not K.NUMBER:
+                raise error(".dsect's starting offset must be a number", stmt.operands_span)
+            start = v.num
+        self.dsect = start
+
+    def _equ(self, stmt: Statement) -> None:
+        if len(stmt.labels) != 1:
+            raise error(".equ needs exactly one name, written before it: name: .equ value",
+                        stmt.op.span if not stmt.labels else stmt.labels[1].span)
+        label = stmt.labels[0]
+        self._count(stmt, 1, 1)
+        syntax = parse_operand(stmt.operands[0])
+        span = syntax.span
+        if isinstance(syntax, ExprOp):
+            value = evaluate(syntax.expr, self)
+        elif isinstance(syntax, RegOp):
+            value = Value(K.REG, reg=syntax.name)
+        elif isinstance(syntax, RelativeOp) and syntax.base != "PC":
+            disp = evaluate(syntax.disp, self) if syntax.disp else number(0)
+            if disp.known and disp.kind is not K.NUMBER:
+                raise error("the displacement must be a number", syntax.disp.span)
+            value = Value(K.BASED, disp.num, reg=syntax.base, size=disp.size, known=disp.known)
+        elif isinstance(syntax, MemRelOp):
+            d1 = evaluate(syntax.disp1, self)
+            d2 = evaluate(syntax.disp2, self) if syntax.disp2 else number(0)
+            if (d1.known and d1.kind is not K.NUMBER) or (d2.known and d2.kind is not K.NUMBER):
+                raise error("the displacements must be numbers", span)
+            value = Value(K.BASED, d2.num, reg=syntax.base, inner=d1.num, size=d2.size,
+                          known=d1.known and d2.known)
+        else:
+            raise error(".equ can bind a number, an address, a register, or a register-relative or "
+                        "memory-relative mode", span)
+        self.define(label.name, value, label.span, "equ")

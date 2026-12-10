@@ -1,0 +1,26 @@
+[project]
+name = "panasm"
+version = "0.1.0"
+description = "A modern assembler for the National Semiconductor NS32000 family, in National's syntax"
+readme = "README.md"
+authors = [
+    { name = "Robert Smallshire", email = "robert@smallshire.org.uk" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "click>=8.5.1",
+    "oaknut-adfs>=15.0.0",
+    "oaknut-file>=15.0.0",
+]
+
+[project.scripts]
+panasm = "panasm:main"
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
