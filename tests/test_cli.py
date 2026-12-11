@@ -1,9 +1,12 @@
-"""The command line: output files, INF sidecars and ADFS images."""
+"""The command line: output files, INF sidecars, ADFS images and ZIP archives."""
+import struct
+import zipfile
 from pathlib import Path
 
 from click.testing import CliRunner
 from oaknut.adfs import ADFS
 from oaknut.file.inf import read_inf_file
+from oaknut.zip.api import list_archive
 
 from panasm.cli import main
 
@@ -72,6 +75,62 @@ def test_disc_command_adds_programs(tmp_path):
     with ADFS.from_file(image, read_only=True) as adfs:
         names = sorted(p.name for p in adfs.root.iterdir())
     assert names == ["!BOOT", "ONE", "TWO"]
+
+
+def sparkfs_fields(info):
+    """The load address, execution address and access in a member's SparkFS extra field,
+    decoded here independently of oaknut: header ID 'AC', then 'ARC0', then the fields."""
+    header_id, size = struct.unpack_from("<HH", info.extra)
+    assert header_id == 0x4341 and info.extra[4:8] == b"ARC0"
+    return struct.unpack_from("<III", info.extra, 8)
+
+
+def test_zip_alongside_disc(tmp_path):
+    image, archive = tmp_path / "hello.adl", tmp_path / "hello.zip"
+    result = run("asm", EXAMPLES_DIRPATH / "hello.s", "-o", tmp_path / "HELLO",
+                 "--disc", image, "--boot", "--zip", archive)
+    assert result.exit_code == 0, result.output
+    with zipfile.ZipFile(archive) as z:
+        (info,) = z.infolist()                    # the program only: no !BOOT
+        assert info.filename == "HELLO"
+        assert info.create_system == 13           # made by RISC OS
+        assert z.read(info) == (tmp_path / "HELLO").read_bytes()
+        load, exec_address, access = sparkfs_fields(info)
+    assert (load, exec_address, access) == (0x1000, 0x1000, 0x13)
+    (entry,) = list_archive(archive)
+    assert entry["source"] == "sparkfs" and entry["load_address"] == 0x1000
+
+
+def test_zip_updates_existing_archive(tmp_path):
+    archive = tmp_path / "tests.zip"
+    for name, org in (("one", "H'1000"), ("two", "H'2000"), ("one", "H'3000")):
+        (tmp_path / f"{name}.s").write_text(f".org {org}\nNOP\n")
+        assert run("asm", tmp_path / f"{name}.s", "--zip", archive).exit_code == 0
+    with zipfile.ZipFile(archive) as z:
+        fields = {i.filename: sparkfs_fields(i)[:2] for i in z.infolist()}
+    assert fields == {"ONE": (0x3000, 0x3000), "TWO": (0x2000, 0x2000)}
+
+
+def test_disc_command_with_zip(tmp_path):
+    for name in ("one", "two"):
+        (tmp_path / f"{name}.s").write_text(".org H'1000\nNOP\n")
+        assert run("asm", tmp_path / f"{name}.s").exit_code == 0
+    archive = tmp_path / "tests.zip"
+    result = run("disc", tmp_path / "tests.adl", tmp_path / "one", tmp_path / "two",
+                 "--boot", "ONE", "--zip", archive)
+    assert result.exit_code == 0, result.output
+    with zipfile.ZipFile(archive) as z:
+        assert sorted(z.namelist()) == ["ONE", "TWO"]
+
+
+def test_zip_refuses_other_files(tmp_path):
+    source = tmp_path / "prog.s"
+    source.write_text(".org H'1000\nNOP\n")
+    (tmp_path / "notes.zip").write_text("not an archive")
+    result = run("asm", source, "--zip", tmp_path / "notes.zip")
+    assert result.exit_code != 0 and "is not a ZIP archive" in result.output
+    result = run("asm", source, "--zip", tmp_path / "prog.arc")
+    assert result.exit_code != 0 and "must be .zip" in result.output
 
 
 def test_listing(tmp_path):

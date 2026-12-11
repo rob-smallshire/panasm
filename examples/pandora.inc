@@ -24,7 +24,7 @@ OS_ARGS:        .equ    12      ; read or write an open file's attributes
 OS_BGET:        .equ    13      ; read a byte from a file
 OS_BPUT:        .equ    14      ; write a byte to a file
 OS_GBPB:        .equ    15      ; read or write bytes of a file
-OS_EXIT:        .equ    17      ; return to the current language or the ** prompt
+OS_EXIT:        .equ    17      ; return to the current language or the * prompt
 OS_ESCAPE:      .equ    20      ; read the escape flag
 OS_INLINE:      .equ    21      ; write the string that follows: a length byte, then the text
 OS_HANDLER:     .equ    30      ; set an event handler

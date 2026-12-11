@@ -1,29 +1,28 @@
-; hello.s: print a greeting under Pandora, then return to the ** prompt.
+; hello.s: the smallest complete program. Print "Hello, panasm!" and return to Pandora.
 ;
 ;   panasm asm examples/hello.s --disc hello.adl --boot
 ;
-; Then boot hello.adl on a BBC Master with the 32016 second processor (SHIFT-BREAK).
+; Boot hello.adl on a BBC Micro or Master with the Acorn 32016 second processor
+; (SHIFT-BREAK), or type RUN HELLO or HELLO at Pandora's * prompt. Pandora sends the
+; command to the BBC, whose command interpreter skips any further stars, so *RUN HELLO
+; and *HELLO work too.
+;
+; Each SVC is a call to Pandora, with the call number in the byte after it. Pandora
+; sends the characters through the Tube to the BBC, whose MOS prints them.
 
         .include "pandora.inc"
 
-        .org    H'1000                  ; load address; Pandora owns 0-H'FF
+        .org    H'1000                  ; load address; Pandora owns H'0-H'FF
         .entry  start
 
-start:  SVC
+start:  SVC                             ; write the counted string that follows
         .byte   OS_INLINE, message_end - message
 message:
-        .byte   'Hello from the NS32016', 13, 10
+        .byte   'Hello, panasm!'
 message_end:
 
-        MOVD    9, R0                   ; print the digits 9 down to 1
-print_digit:
-        MOVD    R0, R1
-        ADDD    '0', R1                 ; the character code of the digit
-        SVC
-        .byte   OS_WRCH
-        ACBD    -1, R0, print_digit     ; R0 := R0 - 1, and loop until it reaches 0
-        SVC
+        SVC                             ; write a newline (LF, CR)
         .byte   OS_NEWL
 
-        SVC
+        SVC                             ; back to the * prompt
         .byte   OS_EXIT

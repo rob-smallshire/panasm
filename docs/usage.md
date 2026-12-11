@@ -42,6 +42,7 @@ that is, the Acorn file name, the load address, the execution address and the le
 | `--warnings-as-errors` | Fail on any warning |
 | `--disc IMAGE` | Also put the program on an ADFS disc image |
 | `--boot` | With `--disc`: make the disc run the program on SHIFT-BREAK |
+| `--zip ARCHIVE` | Also put the program in a ZIP archive, for an Econet file server (see below) |
 
 panasm exits with status 0 when it writes its output, and 1 when there are errors, in which
 case it writes nothing.
@@ -103,9 +104,29 @@ panasm disc tests.adl test1 test2 --boot TEST1
 ```
 
 `panasm disc` reads each program's INF file for its name and addresses. `--new` starts a fresh
-image, and `--title` sets the disc's title. The images are written with
+image (and archive), and `--title` sets the disc's title. The images are written with
 [oaknut](https://pypi.org/project/oaknut-adfs/), whose `disc` command can also list, extract
 and modify them.
+
+## Copying programs to an Econet file server
+
+To run programs from a file server over Acorn NFS, put them in a ZIP archive as well:
+
+```sh
+panasm asm examples/hello.s --disc hello.adl --boot --zip hello.zip
+panasm disc tests.adl test1 test2 --boot TEST1 --zip tests.zip
+```
+
+The archive holds the programs only, not `!BOOT`. Like a disc image, it is created if it does
+not exist and otherwise updated, replacing members of the same name.
+
+An ordinary ZIP file has nowhere to keep an Acorn file's load and execution addresses. panasm
+writes each member as RISC OS does, with a SparkFS extra field that holds the addresses and the
+access, and marks the archive as made by RISC OS. A RISC OS archiver (SparkFS, SparkPlug or
+Info-ZIP) therefore unpacks the programs with their addresses intact, onto the file server or
+any other Acorn filing system, so that `*RUN` loads each one at the right address. On other
+systems, `unzip` extracts the bytes but loses the addresses; oaknut-zip's `extract` keeps them
+as INF files.
 
 ## Using panasm as a library
 

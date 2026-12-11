@@ -11,7 +11,7 @@ from panasm.assembler import Assembler
 from panasm.diagnostics import DiagnosticSink, render, render_summary
 from panasm.expr import K
 from panasm.output import (acorn_name_problem, format_listing, parse_address, read_program, write_binary,
-                           write_disc, write_inf)
+                           write_disc, write_inf, write_zip)
 
 
 class AddressType(click.ParamType):
@@ -90,9 +90,12 @@ def main():
 @click.option("--disc", "disc_filepath", type=click.Path(dir_okay=False, path_type=Path),
               help="Also put the program on this ADFS image (.ads, .adm or .adl), creating it if needed.")
 @click.option("--boot", is_flag=True, help="With --disc: make the disc run the program on SHIFT-BREAK.")
+@click.option("--zip", "zip_filepath", type=click.Path(dir_okay=False, path_type=Path),
+              help="Also put the program in this ZIP archive, with its load and execution addresses "
+                   "kept for RISC OS archivers: for copying to an Econet file server.")
 @click.option("--color/--no-color", default=None, help="Colour diagnostics. Default: when writing to a terminal.")
 def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, acorn_name, inf, listing_filepath,
-                include_dirpaths, define_texts, errata, warnings_as_errors, max_errors, disc_filepath, boot, color):
+                include_dirpaths, define_texts, errata, warnings_as_errors, max_errors, disc_filepath, boot, zip_filepath, color):
     """Assemble SOURCE into a flat binary."""
     color = sys.stderr.isatty() if color is None else color
     defines = dict(_parse_define(t) for t in define_texts)
@@ -103,7 +106,7 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
         if output_filepath == source_filepath:
             output_filepath = source_filepath.with_name(source_filepath.name + ".bin")
     acorn_name = acorn_name or output_filepath.stem.upper()
-    if inf or disc_filepath:
+    if inf or disc_filepath or zip_filepath:
         problem = acorn_name_problem(acorn_name)
         if problem:
             raise click.UsageError(f"'{acorn_name}' cannot be an Acorn file name: {problem}. Use --name.")
@@ -162,6 +165,12 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
         except (ValueError, OSError) as exc:
             raise click.ClickException(str(exc)) from None
         written.append(disc_filepath)
+    if zip_filepath:
+        try:
+            write_zip(zip_filepath, [(acorn_name, assembly.image, assembly.origin, exec_address)])
+        except (ValueError, OSError) as exc:
+            raise click.ClickException(str(exc)) from None
+        written.append(zip_filepath)
     click.echo(f"{source_filepath}: {len(assembly.image)} bytes at H'{assembly.origin:X}, "
                f"exec H'{exec_address:X}; wrote {', '.join(str(p) for p in written)}", err=True)
 
@@ -172,11 +181,13 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
                 type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("--boot", "boot_name", metavar="NAME", help="Write a !BOOT that runs NAME on SHIFT-BREAK.")
 @click.option("--title", help="Disc title.")
-@click.option("--new", is_flag=True, help="Start a new image, replacing any existing one.")
-def disc_command(image_filepath, program_filepaths, boot_name, title, new):
+@click.option("--new", is_flag=True, help="Start a new image (and archive), replacing any existing one.")
+@click.option("--zip", "zip_filepath", type=click.Path(dir_okay=False, path_type=Path),
+              help="Also put the programs, but not !BOOT, in this ZIP archive.")
+def disc_command(image_filepath, program_filepaths, boot_name, title, new, zip_filepath):
     """Put PROGRAMs, with their INF files, on an ADFS floppy IMAGE (.ads, .adm or .adl).
 
-    An existing image is updated: programs of the same name are replaced.
+    An existing image (or archive) is updated: programs of the same name are replaced.
     """
     try:
         programs = [read_program(p) for p in program_filepaths]
@@ -184,11 +195,15 @@ def disc_command(image_filepath, program_filepaths, boot_name, title, new):
         if boot_name and boot_name.upper() not in names:
             raise click.UsageError(f"--boot {boot_name}: no program of that name is being written")
         write_disc(image_filepath, programs, boot=boot_name, title=title, new=new)
-    except ValueError as exc:
+        if zip_filepath:
+            write_zip(zip_filepath, programs, new=new)
+    except (ValueError, OSError) as exc:
         raise click.ClickException(str(exc)) from None
     for name, data, load, exec_address in programs:
         click.echo(f"{image_filepath}: {name}, {len(data)} bytes, load H'{load:X}, exec H'{exec_address:X}",
                    err=True)
+    if zip_filepath:
+        click.echo(f"{zip_filepath}: {', '.join(p[0] for p in programs)}", err=True)
 
 
 @main.command("cpus")

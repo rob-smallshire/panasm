@@ -11,6 +11,8 @@ dependencies = [
     "click>=8.5.1",
     "oaknut-adfs>=15.0.0",
     "oaknut-file>=15.0.0",
+    "oaknut-filesystem>=15.0.0",
+    "oaknut-zip>=15.0.0",
 ]
 
 [project.scripts]

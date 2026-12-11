@@ -1,6 +1,7 @@
 """Output files: the binary image, its INF sidecar, the listing, and ADFS disc images."""
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -128,3 +129,43 @@ def write_disc(image_filepath: Path, programs: list[tuple[str, bytes, int, int]]
         if boot is not None:
             (adfs.root / "!BOOT").write_bytes(f"*RUN {boot}\r".encode("ascii"), load_address=0, exec_address=0)
             adfs.boot_option = BootOption.EXEC
+
+
+def write_zip(archive_filepath: Path, programs: list[tuple[str, bytes, int, int]], *,
+              new: bool = False) -> None:
+    """Put programs in a ZIP archive, creating it if it does not exist (or `new`).
+
+    Each member carries the SparkFS extra field, which holds its load and execution
+    addresses and access, so that RISC OS archivers (SparkFS, SparkPlug, Info-ZIP)
+    keep them when they unpack the archive, for example onto an Econet file server.
+    A member of the same name is replaced."""
+    from oaknut.file import AcornMeta
+    from oaknut.filesystem import create_filesystem, reader_for
+
+    if archive_filepath.suffix.lower() != ".zip":
+        raise ValueError(f"{archive_filepath.name}: the archive's extension must be .zip")
+    filesystem = create_filesystem("zip")
+    if new or not archive_filepath.exists():
+        filesystem.create(archive_filepath, None, title="")
+    elif archive_filepath.read_bytes()[:2] != b"PK":
+        raise ValueError(f"{archive_filepath}: exists, and is not a ZIP archive")
+    reader = reader_for(archive_filepath, writable=True)
+    try:
+        mount = filesystem.open(reader)
+        for name, data, load, exec_address in programs:
+            mount.write_bytes(name, data)
+            mount.set_acorn_meta(name, AcornMeta(load_address=load, exec_address=exec_address))
+        archive = mount.rewritten_image()
+        close = getattr(mount, "close", None)
+        if callable(close):
+            close()
+    finally:
+        reader.close()
+    if archive is not None:
+        # Write beside the archive, then replace it, so a failed write never truncates it.
+        temporary_filepath = archive_filepath.with_name(f".{archive_filepath.name}.tmp")
+        try:
+            temporary_filepath.write_bytes(archive)
+            os.replace(temporary_filepath, archive_filepath)
+        finally:
+            temporary_filepath.unlink(missing_ok=True)

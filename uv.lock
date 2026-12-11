@@ -239,6 +239,22 @@ wheels = [
 ]
 
 [[package]]
+name = "oaknut-zip"
+version = "15.0.0"
+source = { registry = "https://sixtynorthartifactory1.jfrog.io/artifactory/api/pypi/python-packages/simple" }
+dependencies = [
+    { name = "asyoulikeit" },
+    { name = "click" },
+    { name = "oaknut-cli" },
+    { name = "oaknut-file" },
+    { name = "oaknut-filesystem" },
+]
+sdist = { url = "https://sixtynorthartifactory1.jfrog.io/artifactory/api/pypi/python-packages/packages/packages/5d/38/b26d36a4028a14bafcdccfe3f6b750c27d0b6adbc3acf7f73be071530837/oaknut_zip-15.0.0.tar.gz", hash = "sha256:6b8a100ef14f542e92417fcdc55c92a86efa4e3cf6fb4f6cc3236996a6263782" }
+wheels = [
+    { url = "https://sixtynorthartifactory1.jfrog.io/artifactory/api/pypi/python-packages/packages/packages/d0/9f/6ed0148766e28a6fa74e7c8e13a270d9208d85f533d43de1149bfc631ed8/oaknut_zip-15.0.0-py3-none-any.whl", hash = "sha256:bc6d84f300a684ce7a1f7c23fb7159b363076d5f28b956f351f24fcdff6d20bb" },
+]
+
+[[package]]
 name = "packaging"
 version = "26.4"
 source = { registry = "https://sixtynorthartifactory1.jfrog.io/artifactory/api/pypi/python-packages/simple" }
@@ -255,6 +271,8 @@ dependencies = [
     { name = "click" },
     { name = "oaknut-adfs" },
     { name = "oaknut-file" },
+    { name = "oaknut-filesystem" },
+    { name = "oaknut-zip" },
 ]
 
 [package.dev-dependencies]
@@ -267,6 +285,8 @@ requires-dist = [
     { name = "click", specifier = ">=8.5.1" },
     { name = "oaknut-adfs", specifier = ">=15.0.0" },
     { name = "oaknut-file", specifier = ">=15.0.0" },
+    { name = "oaknut-filesystem", specifier = ">=15.0.0" },
+    { name = "oaknut-zip", specifier = ">=15.0.0" },
 ]
 
 [package.metadata.requires-dev]

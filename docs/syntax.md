@@ -16,7 +16,7 @@ sources, is chapter 4 of the ns32k-research specification (see [sources.md](sour
 ## A first program
 
 ```
-; hello.s: print a greeting under Pandora, then return to the ** prompt.
+; hello.s: print a greeting under Pandora, then return to Pandora's * prompt.
 
         .include "pandora.inc"
 
