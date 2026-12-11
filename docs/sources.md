@@ -37,6 +37,8 @@ Information* sheets of 1985 (UI85).
 
 ## Pandora
 
-`examples/pandora.inc` takes the system call numbers from the dispatch table of Acorn's Pandora
-V2.00 ROM, as described in ns32k-research's `docs/analysis/pandora-executables.md`. The ROM
-itself is Acorn copyright and is not included.
+`examples/pandora.inc` takes the system call names and numbers from Acorn's *Pandora
+Definition* (Issue B, 1984), which agree with the dispatch table of the Pandora V2.00 ROM. Both
+are described in ns32k-research's `docs/analysis/pandora-definition-1984.md` and
+`docs/analysis/pandora-executables.md`. Neither document nor ROM is included: they are Acorn
+copyright.
