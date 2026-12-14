@@ -35,6 +35,15 @@ The rules panasm implements are in the specification's:
 The warnings about silicon bugs come from the specification's 4.9, after National's *User
 Information* sheets of 1985 (UI85).
 
+What some warnings say about real silicon comes from ns32k-probe's runs on an Acorn 32016
+second processor with an NS32016 Rev. K and an NS32081 Rev. D, recorded in ns32k-probe's
+`results/2026-12-11-cruxinc/`:
+
+- PROBE (2026-12-11): the unconditional codes behave as the datasheets say (OI-1), so panasm no
+  longer warns about them; branches wrap at 24 bits (OI-2); MEIi and DEIi pair Rn with
+  R(n XOR 1) (OI-5).
+- PROBE3 (2026-12-14): a MOVMi or CMPMi length over 16 bytes is taken modulo 16.
+
 ## Pandora
 
 `examples/pandora.inc` takes the system call names and numbers from Acorn's *Pandora

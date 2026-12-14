@@ -286,9 +286,39 @@ def test_error_in_included_file_names_the_include(tmp_path):
 
 # --- warnings -------------------------------------------------------------------------------
 
-def test_buf_warns():
-    (w,) = warnings("BUF *")
-    assert "OI-1" in w.notes[0]
+def test_unconditional_codes_do_not_warn():
+    """BUF, SUTi and SUFi behave as the datasheets say on an NS32016 Rev. K (OI-1)."""
+    assert warnings("BUF *\nSUTB R0\nSUFD R1") == []
+
+
+def test_block_over_16_bytes_warns():
+    assert warnings("MOVMB 0(R1), 0(R2), 16\nMOVMW 0(R1), 0(R2), 8\nCMPMD 0(R1), 0(R2), 4") == []
+    (w,) = warnings("MOVMD 0(R1), 0(R2), 6")
+    assert "24 bytes" in w.message and "at most 16" in w.message
+    assert "move 2 double words" in w.notes[1]
+    assert "MOVSD" in w.help
+    (w,) = warnings("CMPMW 0(R1), 0(R2), 9")
+    assert "compare 1 word" in w.notes[1] and "CMPSW" in w.help
+
+
+def test_block_over_16_bytes_still_assembles():
+    """The length is encoded as written, so a test program can probe what the CPU does."""
+    assert hexes(ok("MOVMD 0(R1), 0(R2), 6")) == "CE 83 4A 00 00 14"
+
+
+def test_reserved_float_immediate_warns():
+    (w,) = warnings("ADDL L'0000000000000001, F2")  # a denormalized number
+    assert "reserved" in w.message and "ADDL will trap" in w.message
+    (w,) = warnings("CMPF F'7F800000, F0")  # infinity
+    assert any("deadlock" in n for n in w.notes)
+    (w,) = warnings("CMPF F'7F800000, F0", errata=False)
+    assert not any("deadlock" in n for n in w.notes)
+    assert warnings("MOVF F'7FC00000, F0\nADDF 1.5, F0\nCMPL 0.0, F2\nADDF F'80000000, F0") == []
+
+
+def test_odd_dei_register_notes_rev_k():
+    (w,) = warnings("DEIW R2, R1")
+    assert "OI-5" in w.notes[0] and "R0" in w.notes[1]
 
 
 def test_errata_warnings():
@@ -309,4 +339,4 @@ def test_cg16_bb_needs_cmpb():
 
 def test_warnings_as_errors():
     sink = DiagnosticSink(warnings_as_errors=True)
-    assert Assembler(sink=sink).assemble_text(".org 0\nBUF *") is None
+    assert Assembler(sink=sink).assemble_text(".org 0\nMOVMD 0(R1), 0(R2), 6") is None

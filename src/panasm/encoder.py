@@ -34,6 +34,8 @@ MODE_SCALED = {"B": 0b11100, "W": 0b11101, "D": 0b11110, "Q": 0b11111}
 
 DISP_RANGES = {1: (-64, 63), 2: (-8192, 8191), 4: (-(1 << 29) + (1 << 24), (1 << 29) - 1)}
 BASELINE_DISP_LIMIT = (1 << 24) - 1
+BLOCK_LIMIT = 16  # bytes in a MOVM or CMPM block (ISR 3-29)
+SIMPLE_FLOAT_MOVES = {"MOVF", "MOVL"}  # the only instructions that accept a reserved operand (ISR 3-13)
 
 OPTION_KINDS = {"short.options", "short.cinv", "opts.bb"}
 OPTION_WORDS = {
@@ -60,6 +62,15 @@ def encode_disp(value: int, size: int) -> bytes:
     if size == 2:
         return (0x8000 | (value & 0x3FFF)).to_bytes(2, "big")
     return (0xC0000000 | (value & 0x3FFFFFFF)).to_bytes(4, "big")
+
+
+def reserved_float(data: bytes) -> bool:
+    """Whether a big-endian 4- or 8-byte float is an infinity, a NaN or a denormalized number."""
+    bits = int.from_bytes(data, "big")
+    exp_bits, frac_bits = (8, 23) if len(data) == 4 else (11, 52)
+    exponent = (bits >> frac_bits) & ((1 << exp_bits) - 1)
+    fraction = bits & ((1 << frac_bits) - 1)
+    return exponent == (1 << exp_bits) - 1 or (exponent == 0 and fraction != 0)
 
 
 @dataclass
@@ -201,6 +212,8 @@ class Encoder:
             elif kind == "disp.movm":
                 size = isa.LENGTHS[ins.choice["i"]]
                 count = self.number_in(syntax, 1, (1 << 29) // size, "a block length (in elements)")
+                if count * size > BLOCK_LIMIT:
+                    self._warn_block_length(ins, count, size, syntax.span)
                 implied += self.disp((count - 1) * size, syntax.span, self.forced_size(syntax))
             elif kind in ("imm.reglist.save", "imm.reglist.restore"):
                 implied += bytes([self.reglist(syntax, reverse=kind.endswith("restore"))])
@@ -317,7 +330,8 @@ class Encoder:
         if known and size == 4 and self.pset.baseline_cpu and abs(value) > BASELINE_DISP_LIMIT:
             self.asm.warn(f"the displacement {value} is beyond ±(2^24-1)", span,
                           notes=["the 1984 ISR calls 4-byte displacements outside this range "
-                                 "\"currently undefined\" (open issue OI-2)"])
+                                 "\"currently undefined\" (open issue OI-2)",
+                                 "on an NS32016 Rev. K, branches with such displacements wrapped at 24 bits"])
         return encode_disp(value, size)
 
     def disp_of(self, node, what: str, span: Span) -> bytes:
@@ -414,7 +428,9 @@ class Encoder:
                         help="use an even register, or --cpu 32016+32381 for an NS32381")
         if operand.access and operand.access.endswith(".2i") and n % 2:
             self.asm.warn(f"{ins.mnemonic}'s double-length operand names the odd register {name}", span,
-                          notes=["the ISR defines only even/odd pairs named by the even register (open issue OI-5)"])
+                          notes=["the ISR defines only even/odd pairs named by the even register (open issue OI-5)",
+                                 f"an NS32016 Rev. K was seen to pair {name} with R{n ^ 1}: {name} held the low "
+                                 f"half (or the remainder), R{n ^ 1} the high half (or the quotient)"])
         return Gen(n, span, register=n)
 
     def _relative(self, disp, base: str, base_span: Span, span: Span) -> Gen:
@@ -455,6 +471,8 @@ class Encoder:
         length = ins.operand_length(operand)
         if is_float:
             data = self.float_immediate(v, length, span)
+            if reserved_float(data) and ins.mnemonic not in SIMPLE_FLOAT_MOVES:
+                self._warn_reserved_operand(ins, data, span)
         else:
             if v.kind is K.FLOAT:
                 raise error(f"{ins.mnemonic} needs an integer here, not a floating-point constant", span)
@@ -652,14 +670,35 @@ class Encoder:
 
     # --- warnings -----------------------------------------------------------------------
 
+    def _warn_block_length(self, ins: isa.Instruction, count: int, size: int, span: Span) -> None:
+        """A block over 16 bytes. The ISR forbids it; an NS32016 Rev. K used only the low 4 bits
+        of the encoded length, (count-1)*size, so the block it moved or compared was shorter."""
+        acted = (((count - 1) * size) & 0xF) // size + 1
+        unit = {1: "byte", 2: "word", 4: "double word"}[size]
+        legal = BLOCK_LIMIT // size
+        self.asm.warn(f"a block of {count} {unit}s is {count * size} bytes, but {ins.mnemonic} allows at most "
+                      f"{BLOCK_LIMIT}", span,
+                      notes=["ISR 3-29: a block holds 1 to 16 bytes",
+                             f"an NS32016 Rev. K used only the low 4 bits of the encoded length; on that chip this "
+                             f"would {'move' if ins.mnemonic.startswith('MOVM') else 'compare'} {acted} "
+                             f"{unit}{'s' if acted > 1 else ''}"],
+                      help=f"split the block into pieces of at most {legal} {unit}s, or use "
+                           f"{ins.mnemonic[:3]}S{ins.mnemonic[-1]} for a longer string")
+
+    def _warn_reserved_operand(self, ins: isa.Instruction, data: bytes, span: Span) -> None:
+        name = ins.mnemonic
+        notes = ["infinities, NaNs and denormalized numbers are reserved operands; every floating-point "
+                 "instruction but MOVF and MOVL traps on them (ISR 3-13)"]
+        if self.asm.errata and self.pset.baseline_cpu and name in ("CMPF", "CMPL"):
+            notes.append("NS32016 Rev. N erratum (UI85): the trap from CMPF or CMPL can read the wrong "
+                         "interrupt table entry, or deadlock the CPU until reset")
+        self.asm.warn(f"the immediate H'{data.hex().upper()} is a reserved floating-point operand, so {name} "
+                      f"will trap (FPU, invalid operation)", span, notes=notes)
+
     def check(self, enc: Encoded, stmt) -> None:
         ins = enc.instruction
         name = ins.mnemonic
         span = stmt.op.span
-        cond = ins.choice.get("cond")
-        if cond in ("UT", "UF"):
-            self.asm.warn(f"{name} uses condition code {isa.UNCONDITIONAL[cond]}, which the ISR does not define",
-                          span, notes=["its behaviour on the NS32016 is open issue OI-1"])
         pset = self.pset
         prev = self.previous
         if self.asm.errata and pset.baseline_cpu:

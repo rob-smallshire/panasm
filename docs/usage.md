@@ -38,7 +38,7 @@ that is, the Acorn file name, the load address, the execution address and the le
 | `-l FILE` | Write a listing: each statement's address, bytes and source, then the symbol table |
 | `-I DIR` | Search DIR for `.include` files, after the including file's own directory |
 | `-D NAME[=VALUE]` | Define a numeric symbol, 1 by default, for example `-D ITERATIONS=1000` |
-| `--no-errata` | Do not warn about code that triggers the NS32016 Rev. N's known bugs |
+| `--no-errata` | Do not warn about code that triggers the published bugs of the NS32016 Rev. N, NS32081 Rev. D and NS32082 Rev. L |
 | `--warnings-as-errors` | Fail on any warning |
 | `--disc IMAGE` | Also put the program on an ADFS disc image |
 | `--boot` | With `--disc`: make the disc run the program on SHIFT-BREAK |

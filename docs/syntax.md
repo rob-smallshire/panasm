@@ -224,8 +224,9 @@ the defaults are `IA` and `S`: `BBOR DA, -S`. `TBITS` takes `0` or `1`.
 Bcond and Scondi take the condition in the mnemonic: `BEQ`, `SNED`. The conditions are `EQ`,
 `NE`, `CS`, `CC`, `HI`, `LS`, `GT`, `LE`, `FS`, `FC`, `LO`, `HS`, `LT` and `GE`. The two codes
 the ISR leaves unnamed are written `BUF` (branch never), `SUTi` and `SUFi`. `BUT` is accepted as
-a synonym for `BR`. panasm warns about `BUF`, `SUTi` and `SUFi`, because what the NS32016 does
-with them has not been confirmed.
+a synonym for `BR`. The ISR doesn't name these codes, but the datasheets define them
+(32C032DS 61), and an NS32016 Rev. K behaves as the datasheets say: `BUF` never branches, and
+`SUTi` and `SUFi` store 1 and 0.
 
 ### Aliases
 
@@ -304,9 +305,15 @@ Format 15 (custom slave) instructions are not supported yet.
 
 panasm warns about code that is valid but known to cause trouble:
 
-- `BUF`, `SUTi` and `SUFi`, whose behaviour on the NS32016 is unconfirmed.
 - 4-byte displacements beyond ±(2^24-1) on the NS32016, which the 1984 ISR calls undefined.
-- A double-length operand of MEIi or DEIi in an odd register.
+  (On a Rev. K, branches with such displacements wrapped at 24 bits.)
+- A double-length operand of MEIi or DEIi in an odd register. (A Rev. K paired Rn with
+  R(n XOR 1), so R1 with R0.)
+- A MOVMi or CMPMi block of more than 16 bytes, which the ISR forbids (ISR 3-29). panasm still
+  encodes the length as written, so that test programs can use it; a Rev. K used only the low
+  4 bits of the encoded length, so the block was shorter than asked.
+- A floating-point immediate that is a reserved operand (an infinity, a NaN or a denormalized
+  number) in any instruction but MOVF or MOVL, which traps on it (ISR 3-13).
 - For the `32016` sets, the bugs National documented in its *User Information* sheets of 1985
   for the NS32016 Rev. N, NS32081 Rev. D and NS32082 Rev. L. These are:
   - FLOOR, ROUND and TRUNC from L to B or W with an immediate source, which can deadlock the
@@ -316,7 +323,13 @@ panasm warns about code that is valid but known to cause trouble:
   - ADDR, CHECKi and CVTP indexed from a register base directly after a read-modify-write
     operand;
   - MOVLF;
+  - CMPF and CMPL with a reserved immediate, whose trap can deadlock the CPU;
   - LMR and SMR of PF0, PF1 and SC.
+
+  Some of the NS32081 Rev. D errata depend on values at run time, so panasm can't see them.
+  ROUND, TRUNC and FLOOR of some odd whole values (1.0, 3.0) and of every negative whole value
+  set the inexact flag wrongly. National's clarifications also say the FSR's TT field records
+  every error, trapped or not, and is reset by every floating-point instruction but LFSR and SFSR.
 
   `--no-errata` turns these off.
 - On the CG16 sets, a block transfer not immediately preceded by `CMPB R2, 0`, which the
