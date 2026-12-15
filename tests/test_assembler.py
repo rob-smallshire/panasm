@@ -331,6 +331,14 @@ def test_errata_warnings():
     assert "deadlock" in w.message
 
 
+def test_errata_not_seen_on_rev_k_say_so():
+    for text in ("LSHD 2, TOS", "ADDQD 1, R5\nADDR R2[R4:B], R0"):
+        (w,) = warnings(text)
+        assert "Rev. N" in w.notes[0] and "Rev. K did not show" in w.notes[1]
+    (w,) = warnings("NOP\nRETT 0")  # not tested on a Rev. K
+    assert not any("Rev. K" in n for n in w.notes)
+
+
 def test_cg16_bb_needs_cmpb():
     assert warnings("CMPB R2, 0\nBBOR", cpu="32CG16") == []
     (w,) = warnings("BBOR", cpu="32CG16")

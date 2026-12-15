@@ -318,10 +318,10 @@ panasm warns about code that is valid but known to cause trouble:
   for the NS32016 Rev. N, NS32081 Rev. D and NS32082 Rev. L. These are:
   - FLOOR, ROUND and TRUNC from L to B or W with an immediate source, which can deadlock the
     CPU and FPU;
-  - LSHW, LSHD, ASHW and ASHD with destination TOS;
+  - LSHW, LSHD, ASHW and ASHD with destination TOS (not seen on a Rev. K);
   - RETT at an odd address;
   - ADDR, CHECKi and CVTP indexed from a register base directly after a read-modify-write
-    operand;
+    operand (not seen on a Rev. K);
   - MOVLF;
   - CMPF and CMPL with a reserved immediate, whose trap can deadlock the CPU;
   - LMR and SMR of PF0, PF1 and SC.
@@ -330,6 +330,8 @@ panasm warns about code that is valid but known to cause trouble:
   ROUND, TRUNC and FLOOR of some odd whole values (1.0, 3.0) and of every negative whole value
   set the inexact flag wrongly. National's clarifications also say the FSR's TT field records
   every error, trapped or not, and is reset by every floating-point instruction but LFSR and SFSR.
+
+  "Not seen" rests on a few checks of one chip, so it doesn't rule the bug out.
 
   `--no-errata` turns these off.
 - On the CG16 sets, a block transfer not immediately preceded by `CMPB R2, 0`, which the

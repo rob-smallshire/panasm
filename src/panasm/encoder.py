@@ -736,6 +736,7 @@ class Encoder:
         name = ins.mnemonic
         span = stmt.op.span
         note = "NS32016 Rev. N erratum, from National's User Information (UI85); --no-errata turns these off"
+        rev_k = "an NS32016 Rev. K did not show this bug in ns32k-probe's few checks, which does not rule it out"
         if name in ("FLOORLB", "FLOORLW", "ROUNDLB", "ROUNDLW", "TRUNCLB", "TRUNCLW"):
             src = enc.gens.get("src")
             if src and src.mode == MODE_IMMEDIATE:
@@ -744,8 +745,8 @@ class Encoder:
         if name in ("LSHW", "LSHD", "ASHW", "ASHD"):
             dest = enc.gens.get("dest")
             if dest and dest.mode == MODE_TOS:
-                self.asm.warn(f"{name} with destination TOS shifts in the wrong direction and by the wrong count",
-                              dest.span, notes=[note], help="use 0(SP)")
+                self.asm.warn(f"{name} with destination TOS can shift in the wrong direction and by the wrong count",
+                              dest.span, notes=[note, rev_k], help="use 0(SP)")
         if name == "RETT" and self.asm.location % 2:
             self.asm.warn("RETT at an odd address can read MOD from the wrong address", span,
                           notes=[note], help="align it on an even address, for example with .align 2")
@@ -758,5 +759,5 @@ class Encoder:
                     op.is_gen and op.access_class == "rmw" for op in prev.instruction.family.operands):
                 self.asm.warn(f"{name} with an index from a register base, directly after an instruction with a "
                               f"read-modify-write operand, can compute the wrong address", first.span,
-                              notes=[note], help="write 0(Rj)[Rx:i] instead of Rj[Rx:i]")
+                              notes=[note, rev_k], help="write 0(Rj)[Rx:i] instead of Rj[Rx:i]")
 

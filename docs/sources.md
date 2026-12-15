@@ -43,6 +43,9 @@ second processor with an NS32016 Rev. K and an NS32081 Rev. D, recorded in ns32k
   longer warns about them; branches wrap at 24 bits (OI-2); MEIi and DEIi pair Rn with
   R(n XOR 1) (OI-5).
 - PROBE3 (2026-12-14): a MOVMi or CMPMi length over 16 bytes is taken modulo 16.
+- PROBE4 (2026-12-15): the NS32081 Rev. D errata for MOVLF of zero and for ROUND, TRUNC and FLOOR
+  are confirmed. The NS32016 Rev. N errata for indexed addresses (8 checks) and shifts to TOS
+  (12 checks) did not appear on the Rev. K.
 
 ## Pandora
 
