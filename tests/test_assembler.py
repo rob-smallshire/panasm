@@ -316,6 +316,24 @@ def test_reserved_float_immediate_warns():
     assert warnings("MOVF F'7FC00000, F0\nADDF 1.5, F0\nCMPL 0.0, F2\nADDF F'80000000, F0") == []
 
 
+def test_64_bit_floating_point_registers():
+    assert ok("ADDL L3, l0\nMOVFL F1, L5", cpu="32016+32381") == ok("ADDL F3, F0\nMOVFL F1, F5", cpu="32016+32381")
+    # They aren't reserved: a program's own label wins, whether it comes before or after.
+    for text in ("{0}: NOP\nMOVL {0}, F0", "MOVL {0}, F0\nNOP\n{0}: NOP"):
+        assert ok(text.format("L1"), cpu="32016+32381") == ok(text.format("here"), cpu="32016+32381")
+    (e,) = errors("MOVL L2, F0")
+    assert "--cpu 32016+32381" in e.help and "F2" in e.help
+    (e,) = errors("MOVF L2, F0", cpu="32016+32381")
+    assert "64-bit operand" in e.help
+
+
+def test_a_large_quick_operand_suggests_the_alternatives():
+    (e,) = errors("MOVQD 100, R1")
+    assert "MOVD" in e.help and "ADDR @" in e.help
+    (e,) = errors("ADDQW 8, R1")
+    assert e.help.endswith("ADDW")
+
+
 def test_odd_dei_register_notes_rev_k():
     (w,) = warnings("DEIW R2, R1")
     assert "OI-5" in w.notes[0] and "R0" in w.notes[1]

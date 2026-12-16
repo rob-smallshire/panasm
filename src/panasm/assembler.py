@@ -218,6 +218,10 @@ class Assembler(EvalContext):
 
     # --- symbols ------------------------------------------------------------------------
 
+    def is_defined(self, name: str) -> bool:
+        """Whether the program is known so far to define a symbol."""
+        return name in self._symbols or name in self.prev_symbols
+
     def lookup(self, name: str, span: Span) -> Value:
         sym = self._symbols.get(name) or self.prev_symbols.get(name)
         if sym is not None:
@@ -235,6 +239,12 @@ class Assembler(EvalContext):
             upper = {k.upper(): k for k in known}
             if name.upper() in upper and upper[name.upper()] != name:
                 hint = f"symbols are case-sensitive: did you mean '{upper[name.upper()]}'?"
+            if name.upper() in isa.LONG_FLOAT_REGISTERS:
+                if self.pset.long_float_odd_registers:
+                    hint = f"{name.upper()} is a register only in a 64-bit operand; write F{name[1]} for 32 bits"
+                else:
+                    hint = (f"write F{name[1]}; L0 to L7 are the registers of an NS32381, which --cpu 32016+32381 "
+                            "selects")
             raise error(f"undefined symbol '{name}'", span, help=hint, notes=notes)
         return Value(K.ADDRESS, self.location, known=False)
 

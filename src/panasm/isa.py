@@ -200,6 +200,7 @@ def all_instructions() -> tuple[Instruction, ...]:
 
 GENERAL_REGISTERS = [f"R{n}" for n in range(8)]
 FLOAT_REGISTERS = [f"F{n}" for n in range(8)]
+LONG_FLOAT_REGISTERS = [f"L{n}" for n in range(8)]  # NS32381 and later; not reserved words
 
 PROCREGS = {"UPSR": 0b0000, "DCR": 0b0001, "BPC": 0b0010, "DSR": 0b0011, "CAR": 0b0100,
             "FP": 0b1000, "SP": 0b1001, "SB": 0b1010, "USP": 0b1011, "CFG": 0b1100,

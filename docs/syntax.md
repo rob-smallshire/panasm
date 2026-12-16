@@ -64,6 +64,10 @@ MCR  TEAR  IVAR0  IVAR1  BAR  BMR  BDR  BEAR
 AND  OR  XOR  NOT  COM  SHL  SHR
 ```
 
+`L0` to `L7`, the 64-bit floating-point registers of the NS32381 and later, aren't reserved, because many
+programs have labels like `L1`. They are registers only in a 64-bit floating-point operand, only for a processor set
+that has them, and only if the program doesn't define a symbol of that name. `L3` and `F3` then mean the same there.
+
 Option words such as `U`, `W`, `B`, `DA` and `S` are not reserved. They are recognised only in
 the operands of the instructions that take them.
 
@@ -162,7 +166,7 @@ These are the ISR's forms:
 
 | Mode | Form | Example |
 |---|---|---|
-| Register | `R0`-`R7`, or `F0`-`F7` for a floating-point operand | `MOVD R0, R1` |
+| Register | `R0`-`R7`, or `F0`-`F7` for a floating-point operand, or `L0`-`L7` for a 64-bit one on an NS32381 or later | `MOVD R0, R1` |
 | Register relative | `disp(Rn)` | `MOVD 8(R1), R0` |
 | Memory space | `disp(FP)`, `disp(SP)`, `disp(SB)` | `ADDD 4(SB), -4(FP)` |
 | Memory relative | `disp2(disp1(FP))`, also with `SP`, `SB` | `JSR 0(4(SB))` |

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from panasm import isa
 from panasm.diagnostics import AssemblyError, Span, error, suggest
-from panasm.expr import K, Value, evaluate
+from panasm.expr import K, Sym, Value, evaluate
 from panasm.lexer import T, Token
 from panasm.parser import (AbsoluteOp, ExprOp, ExternalOp, IndexedOp, ListOp, MemRelOp, Operand,
                            RegOp, RelativeOp, SymBaseOp, TosOp, WordOp, parse_operand)
@@ -177,8 +177,10 @@ class Encoder:
             elif kind == "reg":
                 put(operand.name, self.register(syntax, "R"))
             elif kind == "quick":
-                put(operand.name, self.number_in(syntax, -8, 7, "a quick operand",
-                                                  help=f"for a larger value use {ins.mnemonic.replace('Q', '', 1)}") & 0xF)
+                hint = f"for a larger value use {ins.mnemonic.replace('Q', '', 1)}"
+                if ins.mnemonic == "MOVQD":
+                    hint += ", or ADDR @value, which is shorter for values from 8 to 8191"
+                put(operand.name, self.number_in(syntax, -8, 7, "a quick operand", help=hint) & 0xF)
             elif kind == "short.procreg":
                 put(operand.name, self.procreg(syntax))
             elif kind == "short.mmureg":
@@ -441,7 +443,20 @@ class Encoder:
         n = int(base[1])
         return Gen(MODE_REGREL + n, span, ext=self.disp_of(disp, "a displacement", span), register=n)
 
+    def _long_register(self, syntax: ExprOp, operand, ins, is_float) -> int | None:
+        """The number of a 64-bit floating-point register, L0 to L7. These names aren't reserved, because
+        many programs have labels like L1: one that the program defines is its own symbol."""
+        if not (is_float and ins.operand_length(operand) == 8 and self.pset.long_float_odd_registers):
+            return None
+        node = syntax.expr
+        if not (isinstance(node, Sym) and node.name.upper() in isa.LONG_FLOAT_REGISTERS) or self.asm.is_defined(node.name):
+            return None
+        return int(node.name[1])
+
     def _expression_operand(self, syntax: ExprOp, operand, ins, access, is_float) -> Gen:
+        register = self._long_register(syntax, operand, ins, is_float)
+        if register is not None:
+            return Gen(register, syntax.span, register=register)
         v = self.value(syntax.expr)
         span = syntax.span
         if not v.known:
