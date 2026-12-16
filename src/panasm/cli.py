@@ -156,7 +156,8 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
     if inf:
         written.append(write_inf(output_filepath, acorn_name, assembly.origin, exec_address, len(assembly.image)))
     if listing_filepath:
-        listing_filepath.write_text(format_listing(assembly))
+        # Source is read as Latin-1, one character to a byte, so this gives back its own bytes.
+        listing_filepath.write_text(format_listing(assembly), encoding="latin-1", errors="backslashreplace")
         written.append(listing_filepath)
     if disc_filepath:
         try:

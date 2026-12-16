@@ -25,7 +25,7 @@ DEFAULT_SETS = ["32016", "32016+32381", "32532"]
 
 
 def load(filename):
-    lines = [l for l in (DATA_DIRPATH / filename).read_text().splitlines() if l and not l.startswith("#")]
+    lines = [l for l in (DATA_DIRPATH / filename).read_text(encoding="utf-8").splitlines() if l and not l.startswith("#")]
     header = lines[0].split("\t")
     return [dict(zip(header, line.split("\t"))) for line in lines[1:]]
 

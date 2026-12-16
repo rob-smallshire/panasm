@@ -25,23 +25,39 @@ examples/hello.s: 21 bytes at H'1000, exec H'1000; wrote examples/hello, example
 - **Exact encodings**: the shortest displacement for every value, found by iteration, and never
   a substituted instruction. Checked against every worked example in National's manuals.
 
+## Installing
+
+```sh
+uv tool install panasm
+```
+
+or `pip install panasm`. It needs Python 3.12 or later.
+
 ## Documentation
 
-- [docs/syntax.md](docs/syntax.md): the assembly language.
-- [docs/usage.md](docs/usage.md): the command line, diagnostics, and running programs under
+- [Using panasm](https://rob-smallshire.github.io/panasm/usage.html): the command line, diagnostics, and running programs under
   Pandora.
-- [docs/sources.md](docs/sources.md): where the instruction data comes from.
+- [The assembly language](https://rob-smallshire.github.io/panasm/syntax.html).
+- [Examples](https://rob-smallshire.github.io/panasm/examples.html).
+- [Sources](https://rob-smallshire.github.io/panasm/sources.html): where the instruction data comes from.
+
+The [NS32000 Guide](https://rob-smallshire.github.io/ns32000-guide/) describes the processors themselves.
 
 ## Development
 
 ```sh
 uv sync
 uv run pytest
+uv run --group docs sphinx-build -n -W docs docs/_build
 ```
 
 The tests assemble every test vector of the specification (`tests/test_vectors.py`) and check
 the assembler's layout, symbols, directives, diagnostics and command line.
 
+To release, `uv run bump-my-version bump patch` (or `minor`, `major`) sets the version, commits and tags it.
+Pushing the tag runs the tests against the built wheel on Linux, macOS and Windows, then publishes to PyPI
+and updates the documentation.
+
 ## Licence
 
-panasm is under the [MIT licence](LICENSE).
+panasm is under the [MIT licence](https://github.com/rob-smallshire/panasm/blob/master/LICENSE).

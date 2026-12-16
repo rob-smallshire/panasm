@@ -2,14 +2,14 @@
 
 ## Installing
 
-panasm is a Python package managed with [uv](https://docs.astral.sh/uv/). From a clone:
+With [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uv sync
-uv run panasm --help
+uv tool install panasm
+panasm --help
 ```
 
-or install the command with `uv tool install .`.
+or `pip install panasm`, in an environment with Python 3.12 or later.
 
 ## Assembling
 
@@ -81,7 +81,7 @@ system and starts it at the execution address. It needs no header or file format
   SB-relative addressing.
 - A program called with `*RUN` cannot return to the caller. End it with the system call
   `OS_EXIT`: `SVC` followed by `.byte 17`.
-- System calls are `SVC` followed by a byte holding the call number. `examples/pandora.inc`
+- System calls are `SVC` followed by a byte holding the call number. [`pandora.inc`](examples.md#pandora-inc)
   names them.
 
 `--disc` puts the program on an ADFS floppy image: `.ads` (160 KB), `.adm` (320 KB) or `.adl`

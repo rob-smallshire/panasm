@@ -137,7 +137,7 @@ def _parse_suffixes(text: str, fmt: str) -> dict:
 
 @cache
 def families() -> tuple[Family, ...]:
-    text = resources.files("panasm").joinpath("data", "instructions.tsv").read_text()
+    text = resources.files("panasm").joinpath("data", "instructions.tsv").read_text(encoding="utf-8")
     result, header = [], None
     for line in text.splitlines():
         if not line.strip() or line.startswith("#"):

@@ -1,0 +1,68 @@
+name: Release
+
+# Pushing a version tag (v0.1.0, ...) runs the whole CI workflow. Only if it passes
+# is panasm published to PyPI, and then its documentation to GitHub Pages. Create
+# the tag with `uv run bump-my-version bump patch|minor|major`.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish to PyPI
+    needs: [test]
+    runs-on: ubuntu-latest
+    # Trusted publishing: PyPI must have a publisher registered for this repository,
+    # workflow and environment. No token is stored.
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          cache-dependency-glob: uv.lock
+
+      - name: Refuse a tag that does not match the version
+        run: bash scripts/check-tag-version.sh "${GITHUB_REF_NAME}"
+
+      - name: Build the sdist and wheel
+        run: uv build --out-dir dist/
+
+      - name: Check that the metadata renders on PyPI
+        run: uvx twine check --strict dist/*
+
+      - name: Publish
+        run: uv publish dist/*
+
+  deploy-docs:
+    name: Deploy docs to GitHub Pages
+    needs: [publish]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

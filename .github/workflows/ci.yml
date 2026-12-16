@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+  # The release workflow runs these same checks before publishing.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.12", "3.13", "3.14"]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache-dependency-glob: uv.lock
+
+      - name: Install the dependencies, but not panasm itself
+        # panasm goes in from a wheel below, so that the tests run against what
+        # users install. A missing data file then fails here.
+        run: uv sync --locked --no-install-project
+
+      - name: Build the wheel
+        run: uv build --wheel --out-dir dist/
+
+      - name: Install the wheel
+        # bash, so that the glob expands the same way on Windows.
+        shell: bash
+        run: uv pip install dist/*.whl
+
+      - name: Check that panasm is imported from the wheel
+        run: uv run --no-sync python scripts/check-wheel-import.py
+
+      - name: Run the tests against the installed wheel
+        # --no-sync stops uv from reinstating the editable install.
+        run: uv run --no-sync pytest -v
+
+  docs:
+    name: Build docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          cache-dependency-glob: uv.lock
+
+      - name: Install the dependencies, but not panasm itself
+        run: uv sync --locked --no-install-project --group docs
+
+      - name: Build the wheel
+        run: uv build --wheel --out-dir dist/
+
+      - name: Install the wheel
+        # bash, so that the glob expands the same way on Windows.
+        shell: bash
+        run: uv pip install dist/*.whl
+
+      - name: Check that panasm is imported from the wheel
+        run: uv run --no-sync python scripts/check-wheel-import.py
+
+      - name: Build the documentation (warnings are errors)
+        run: uv run --no-sync sphinx-build -n -W --keep-going -b html docs _site
+
+      - name: Upload the Pages artifact
+        # Only a release deploys it.
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site

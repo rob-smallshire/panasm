@@ -1,6 +1,8 @@
 """The command line: output files, INF sidecars, ADFS images and ZIP archives."""
 import struct
 import zipfile
+import subprocess
+import sys
 from pathlib import Path
 
 from click.testing import CliRunner
@@ -155,3 +157,16 @@ def test_define(tmp_path):
     source.write_text(".org 0\nMOVQD COUNT, R0\n")
     assert run("asm", source, "-D", "COUNT=5").exit_code == 0
     assert (tmp_path / "prog").read_bytes() == bytes([0xDF, 0x02])
+
+
+def test_a_listing_keeps_the_bytes_of_its_source(tmp_path):
+    """On Windows, as elsewhere: the platform's own encoding must not matter."""
+    source, listing = tmp_path / "t.s", tmp_path / "t.lst"
+    line = "NOP ; 2 \u00d7 3 \u2192 6".encode()
+    source.write_bytes(b".org 0\n" + line + b"\n")
+    code = "import sys; from panasm.cli import main; main(sys.argv[1:])"
+    result = subprocess.run([sys.executable, "-X", "warn_default_encoding", "-c", code,
+                             "asm", str(source), "-l", str(listing)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert line in listing.read_bytes()
+    assert not [w for w in result.stderr.splitlines() if "EncodingWarning" in w and "panasm" in w and "oaknut" not in w]

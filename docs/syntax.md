@@ -97,6 +97,7 @@ or `L'` and 16 for a 64-bit one: `F'3FC00000` is 1.5.
 `'it''s'`. In an expression, a constant of up to four characters is a number whose memory image
 is the characters in order. So `'A'` is 65, and `MOVD 'done', 0(R0)` stores the four bytes of
 "done". In `.byte`, a string of any length gives one byte per character.
+Outside ASCII, it gives the bytes that the source file holds: two for `é` in a UTF-8 file.
 
 ## Expressions
 

@@ -35,4 +35,5 @@ uv run panasm asm examples/hello.s --disc /tmp/hello.adl --boot
   for each new diagnostic.
 - Use the name suffixes `_filepath`, `_dirpath`, `_filename` and `_dirname`, never `_dir` or
   `_file`.
-- Branch `master`. Never push.
+- Branch `master`. Never push. Rob decides when to release, and the version.
+- `docs/` is also the Sphinx site, built with warnings as errors.
