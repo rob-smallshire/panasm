@@ -3,6 +3,8 @@ name = "panasm"
 version = "0.1.0"
 description = "A modern assembler for the National Semiconductor NS32000 family, in National's syntax"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Robert Smallshire", email = "robert@smallshire.org.uk" }
 ]

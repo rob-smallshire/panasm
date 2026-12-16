@@ -41,3 +41,7 @@ uv run pytest
 
 The tests assemble every test vector of the specification (`tests/test_vectors.py`) and check
 the assembler's layout, symbols, directives, diagnostics and command line.
+
+## Licence
+
+panasm is under the [MIT licence](LICENSE).
