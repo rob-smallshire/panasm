@@ -1,5 +1,11 @@
 # panasm
 
+[![CI](https://github.com/rob-smallshire/panasm/actions/workflows/ci.yml/badge.svg)](https://github.com/rob-smallshire/panasm/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/panasm.svg)](https://pypi.org/project/panasm/)
+[![Python](https://img.shields.io/pypi/pyversions/panasm.svg)](https://pypi.org/project/panasm/)
+[![Licence](https://img.shields.io/pypi/l/panasm.svg)](https://github.com/rob-smallshire/panasm/blob/master/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-github.io-blue)](https://rob-smallshire.github.io/panasm/)
+
 A modern assembler for a legacy CPU: the National Semiconductor NS32000 family, in National's
 own assembly syntax.
 
