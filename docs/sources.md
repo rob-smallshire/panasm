@@ -47,6 +47,9 @@ second processor with an NS32016 Rev. K and an NS32081 Rev. D, recorded in ns32k
   are confirmed. The NS32016 Rev. N errata for indexed addresses (8 checks) and shifts to TOS
   (12 checks) did not appear on the Rev. K.
 
+Which revisions have which bug is from National's later sheets, collected in February 1989
+(`bug_sheets.pdf` on cpu-ns32k.net).
+
 ## Pandora
 
 `examples/pandora.inc` takes the system call names and numbers from Acorn's *Pandora

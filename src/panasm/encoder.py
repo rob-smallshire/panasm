@@ -705,7 +705,7 @@ class Encoder:
         notes = ["infinities, NaNs and denormalized numbers are reserved operands; every floating-point "
                  "instruction but MOVF and MOVL traps on them (ISR 3-13)"]
         if self.asm.errata and self.pset.baseline_cpu and name in ("CMPF", "CMPL"):
-            notes.append("NS32016 Rev. N erratum (UI85): the trap from CMPF or CMPL can read the wrong "
+            notes.append("NS32016 erratum of Revs. M and N: the trap from CMPF or CMPL can read the wrong "
                          "interrupt table entry, or deadlock the CPU until reset")
         self.asm.warn(f"the immediate H'{data.hex().upper()} is a reserved floating-point operand, so {name} "
                       f"will trap (FPU, invalid operation)", span, notes=notes)
@@ -750,7 +750,9 @@ class Encoder:
         ins = enc.instruction
         name = ins.mnemonic
         span = stmt.op.span
-        note = "NS32016 Rev. N erratum, from National's User Information (UI85); --no-errata turns these off"
+        source = "from National's User Information sheets; --no-errata turns these off"
+        note = f"NS32016 erratum of Revs. M and N, not listed for R or S, {source}"
+        note_n = f"NS32016 Rev. N erratum, not listed for R or S, {source}"
         rev_k = "an NS32016 Rev. K did not show this bug in ns32k-probe's few checks, which does not rule it out"
         if name in ("FLOORLB", "FLOORLW", "ROUNDLB", "ROUNDLW", "TRUNCLB", "TRUNCLW"):
             src = enc.gens.get("src")
@@ -774,5 +776,13 @@ class Encoder:
                     op.is_gen and op.access_class == "rmw" for op in prev.instruction.family.operands):
                 self.asm.warn(f"{name} with an index from a register base, directly after an instruction with a "
                               f"read-modify-write operand, can compute the wrong address", first.span,
-                              notes=[note, rev_k], help="write 0(Rj)[Rx:i] instead of Rj[Rx:i]")
+                              notes=[note_n, rev_k], help="write 0(Rj)[Rx:i] instead of Rj[Rx:i]")
+        if name.startswith(("EXTS", "FFS")):
+            base = min(enc.gens.values(), key=lambda g: g.span.start, default=None)
+            if base and base.base_mode is not None and (base.base_mode < 8 or base.base_mode == MODE_TOS):
+                self.asm.warn(f"{name} can give a wrong result when its base is {'TOS' if base.base_mode == MODE_TOS else 'a register'} "
+                              f"with a scaled index", base.span,
+                              notes=[f"NS32016 erratum of every revision listed, M to S, and of the NS32C016, {source}",
+                                     "from Rev. R on, only if an earlier write is still waiting for the bus"],
+                              help="write 0(Rj)[Rx:i] instead of Rj[Rx:i], or 0(SP)[Rx:i] instead of TOS[Rx:i]")
 

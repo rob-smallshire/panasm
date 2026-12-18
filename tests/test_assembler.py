@@ -352,9 +352,19 @@ def test_errata_warnings():
 def test_errata_not_seen_on_rev_k_say_so():
     for text in ("LSHD 2, TOS", "ADDQD 1, R5\nADDR R2[R4:B], R0"):
         (w,) = warnings(text)
-        assert "Rev. N" in w.notes[0] and "Rev. K did not show" in w.notes[1]
+        assert "N, not listed for R" in w.notes[0] or "Rev. N erratum" in w.notes[0]
+        assert "Rev. K did not show" in w.notes[1]
     (w,) = warnings("NOP\nRETT 0")  # not tested on a Rev. K
     assert not any("Rev. K" in n for n in w.notes)
+
+
+def test_short_fields_with_an_indexed_register():
+    for text in ("EXTSD R2[R3:B], R0, 0, 8", "FFSD TOS[R3:B], R0"):
+        (w,) = warnings(text)
+        assert "scaled index" in w.message and "M to S" in w.notes[0]
+        assert warnings(text, errata=False) == []
+    for text in ("EXTSD 0(R2)[R3:B], R0, 0, 8", "FFSD R1, R0", "EXTD R4, R2[R3:B], R0, 8"):
+        assert warnings(text) == []
 
 
 def test_cg16_bb_needs_cmpb():

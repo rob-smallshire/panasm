@@ -319,14 +319,17 @@ panasm warns about code that is valid but known to cause trouble:
   4 bits of the encoded length, so the block was shorter than asked.
 - A floating-point immediate that is a reserved operand (an infinity, a NaN or a denormalized
   number) in any instruction but MOVF or MOVL, which traps on it (ISR 3-13).
-- For the `32016` sets, the bugs National documented in its *User Information* sheets of 1985
-  for the NS32016 Rev. N, NS32081 Rev. D and NS32082 Rev. L. These are:
+- For the `32016` sets, the bugs National documented in its *User Information* sheets of 1985 to 1987
+  for the NS32016, NS32081 Rev. D and NS32082 Rev. L. Those of the NS32016 are in Revs. M and N, and not listed
+  for the later R and S, unless it says otherwise. They are:
   - FLOOR, ROUND and TRUNC from L to B or W with an immediate source, which can deadlock the
     CPU and FPU;
   - LSHW, LSHD, ASHW and ASHD with destination TOS (not seen on a Rev. K);
   - RETT at an odd address;
   - ADDR, CHECKi and CVTP indexed from a register base directly after a read-modify-write
-    operand (not seen on a Rev. K);
+    operand (Rev. N only; not seen on a Rev. K);
+  - EXTSi and FFSi with a scaled index on a register or TOS as the base (every revision from M to S, and the
+    NS32C016);
   - MOVLF;
   - CMPF and CMPL with a reserved immediate, whose trap can deadlock the CPU;
   - LMR and SMR of PF0, PF1 and SC.
