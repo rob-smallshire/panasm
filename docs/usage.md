@@ -32,7 +32,7 @@ that is, the Acorn file name, the load address, the execution address and the le
 | `-o FILE` | The binary to write. Default: the source without its extension |
 | `--load ADDRESS` | The load address, if the source has no `.org`. Addresses may be written `0x1000`, `&1000`, `H'1000` or in decimal |
 | `--exec ADDRESS\|LABEL` | The execution address. Default: the source's `.entry`, otherwise the load address |
-| `--name NAME` | The Acorn file name. Default: the output's name in upper case. ADFS allows 10 characters |
+| `--name NAME` | The Acorn file name. Default: the output's name in upper case. ADFS allows 10 characters, and DFS 7 |
 | `--no-inf` | Do not write the INF file |
 | `--cpu SET` | The processor set (see `panasm cpus`). Default `32016` |
 | `-l FILE` | Write a listing: each statement's address, bytes and source, then the symbol table |
@@ -40,7 +40,7 @@ that is, the Acorn file name, the load address, the execution address and the le
 | `-D NAME[=VALUE]` | Define a numeric symbol, 1 by default, for example `-D ITERATIONS=1000` |
 | `--no-errata` | Do not warn about code that triggers the published bugs of the NS32016, NS32081 Rev. D and NS32082 Rev. L |
 | `--warnings-as-errors` | Fail on any warning |
-| `--disc IMAGE` | Also put the program on an ADFS disc image |
+| `--disc IMAGE` | Also put the program on a DFS or ADFS disc image |
 | `--boot` | With `--disc`: make the disc run the program on SHIFT-BREAK |
 | `--zip ARCHIVE` | Also put the program in a ZIP archive, for an Econet file server (see below) |
 
@@ -84,13 +84,25 @@ system and starts it at the execution address. It needs no header or file format
 - System calls are `SVC` followed by a byte holding the call number. [`pandora.inc`](examples.md#pandora-inc)
   names them.
 
-`--disc` puts the program on an ADFS floppy image: `.ads` (160 KB), `.adm` (320 KB) or `.adl`
-(640 KB). The image is created if it does not exist; if it does, the program is added to it,
+`--disc` puts the program on a floppy disc image. The extension chooses the kind:
+
+| Extension | Filing system | Size | File names |
+|---|---|---|---|
+| `.ssd` | Acorn DFS, 80 tracks, single-sided | 200 KB, up to 31 files | 7 characters |
+| `.ads`, `.adm`, `.adl` | ADFS S, M or L | 160, 320 or 640 KB | 10 characters |
+
+**Use `.ssd` if the BBC has ADFS 1.40,** the version that Acorn slowed down for the 32016. It has no floppy disc
+support, so it can't read the ADFS images. Other versions of ADFS can.
+
+DFS keeps only 18 bits of an address, and takes those from H'30000 up to mean the BBC's own memory. panasm
+therefore refuses to put a program on an `.ssd` if it loads or starts at H'30000 or above.
+
+The image is created if it does not exist; if it does, the program is added to it,
 replacing any file of the same name. `--boot` writes a `!BOOT` file containing `*RUN NAME` and
 sets the disc's boot option to EXEC, so SHIFT-BREAK runs the program:
 
 ```sh
-panasm asm examples/hello.s --disc hello.adl --boot
+panasm asm examples/hello.s --disc hello.ssd --boot
 ```
 
 The same image works in emulators of the BBC Master with a 32016 second processor, and on the
@@ -100,7 +112,7 @@ To collect several programs on one disc:
 
 ```sh
 panasm asm test1.s && panasm asm test2.s
-panasm disc tests.adl test1 test2 --boot TEST1
+panasm disc tests.ssd test1 test2 --boot TEST1
 ```
 
 `panasm disc` reads each program's INF file for its name and addresses. `--new` starts a fresh

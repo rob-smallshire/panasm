@@ -1,8 +1,8 @@
 ; hello.s: the smallest complete program. Print "Hello, panasm!" and return to Pandora.
 ;
-;   panasm asm examples/hello.s --disc hello.adl --boot
+;   panasm asm examples/hello.s --disc hello.ssd --boot
 ;
-; Boot hello.adl on a BBC Micro or Master with the Acorn 32016 second processor
+; Boot hello.ssd on a BBC Micro or Master with the Acorn 32016 second processor
 ; (SHIFT-BREAK), or type RUN HELLO or HELLO at Pandora's * prompt. Pandora sends the
 ; command to the BBC, whose command interpreter skips any further stars, so *RUN HELLO
 ; and *HELLO work too.

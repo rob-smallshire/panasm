@@ -1,10 +1,12 @@
-"""Output files: the binary image, its INF sidecar, the listing, and ADFS disc images."""
+"""Output files: the binary image, its INF sidecar, the listing, and ADFS and DFS disc images."""
 from __future__ import annotations
 
 import os
 import re
+import shutil
 from pathlib import Path
 
+from oaknut.exception import OaknutException
 from oaknut.file.inf import format_trad_inf_line, read_inf_file, write_inf_file
 
 from panasm.assembler import Assembly
@@ -12,14 +14,24 @@ from panasm.expr import K
 
 ADFS_NAME_MAX = 10
 ADFS_BAD_CHARS = set(' .:*#$&@^%"\\|')
+DFS_NAME_MAX = 7
+# DFS keeps 18 bits of an address. It takes the top two, when both are set, to mean the BBC's own memory.
+DFS_ADDRESS_LIMIT = 0x30000
+ADFS_SUFFIXES = (".ads", ".adm", ".adl")
+DFS_SUFFIXES = (".ssd",)
 
 
-def acorn_name_problem(name: str) -> str | None:
-    """Why `name` cannot be an ADFS file name, or None if it can."""
+def is_dfs_image(image_filepath: Path) -> bool:
+    return image_filepath.suffix.lower() in DFS_SUFFIXES
+
+
+def acorn_name_problem(name: str, *, dfs: bool = False) -> str | None:
+    """Why `name` cannot be an ADFS file name (or with `dfs`, a DFS one), or None if it can."""
+    system, longest = ("DFS", DFS_NAME_MAX) if dfs else ("ADFS", ADFS_NAME_MAX)
     if not name:
         return "it is empty"
-    if len(name) > ADFS_NAME_MAX:
-        return f"it is {len(name)} characters long, and ADFS allows {ADFS_NAME_MAX}"
+    if len(name) > longest:
+        return f"it is {len(name)} characters long, and {system} allows {longest}"
     bad = sorted({c for c in name if c in ADFS_BAD_CHARS or not 33 <= ord(c) <= 126})
     if bad:
         return "it contains " + ", ".join(repr(c) for c in bad)
@@ -105,30 +117,58 @@ def _value_text(v) -> str:
     return f"{v.mode_text()}  mode"
 
 
+def check_disc(image_filepath: Path, programs: list[tuple[str, bytes, int, int]]) -> None:
+    """Raise ValueError if the kind of disc image that `image_filepath` names can't hold the programs."""
+    if image_filepath.suffix.lower() not in ADFS_SUFFIXES + DFS_SUFFIXES:
+        raise ValueError(f"{image_filepath.name}: the image's extension must be .ssd (DFS), "
+                         "or .ads, .adm or .adl (ADFS S, M or L floppy)")
+    if not is_dfs_image(image_filepath):
+        return
+    for name, _, load, exec_address in programs:
+        problem = acorn_name_problem(name, dfs=True)
+        if problem:
+            raise ValueError(f"'{name}' cannot be a file name on {image_filepath.name}: {problem}")
+        for what, address in (("load", load), ("execution", exec_address)):
+            if address >= DFS_ADDRESS_LIMIT:
+                raise ValueError(f"{image_filepath.name}: {name}'s {what} address H'{address:X} is too high for DFS, "
+                                 f"which can load the second processor only below H'{DFS_ADDRESS_LIMIT:X}")
+
+
 def write_disc(image_filepath: Path, programs: list[tuple[str, bytes, int, int]], *,
                boot: str | None = None, title: str | None = None, new: bool = False) -> None:
-    """Put programs on an ADFS floppy image, creating it if it does not exist (or `new`).
+    """Put programs on a DFS or ADFS floppy image, creating it if it does not exist (or `new`).
     With `boot`, write a !BOOT that runs that program, and set the boot option to EXEC."""
     from oaknut.adfs import ADFS, ADFS_L, ADFS_M, ADFS_S
+    from oaknut.dfs import ACORN_DFS_80T_SINGLE_SIDED, DFS
     from oaknut.file.boot_option import BootOption
 
-    formats = {".ads": ADFS_S, ".adm": ADFS_M, ".adl": ADFS_L}
-    suffix = image_filepath.suffix.lower()
-    if suffix not in formats:
-        raise ValueError(f"{image_filepath.name}: the image's extension must be .ads, .adm or .adl "
-                         "(ADFS S, M or L floppy)")
-    if new or not image_filepath.exists():
-        context = ADFS.create_file(image_filepath, formats[suffix], title=title or "")
-    else:
-        context = ADFS.from_file(image_filepath)
-    with context as adfs:
-        if title is not None and not new and image_filepath.exists():
-            adfs.title = title
-        for name, data, load, exec_address in programs:
-            (adfs.root / name).write_bytes(data, load_address=load, exec_address=exec_address)
-        if boot is not None:
-            (adfs.root / "!BOOT").write_bytes(f"*RUN {boot}\r".encode("ascii"), load_address=0, exec_address=0)
-            adfs.boot_option = BootOption.EXEC
+    check_disc(image_filepath, programs)
+    system, disc_format = {
+        ".ads": (ADFS, ADFS_S), ".adm": (ADFS, ADFS_M), ".adl": (ADFS, ADFS_L),
+        ".ssd": (DFS, ACORN_DFS_80T_SINGLE_SIDED),
+    }[image_filepath.suffix.lower()]
+    # Work beside the image, then replace it, so that a full disc, say, doesn't spoil an existing one.
+    temporary_filepath = image_filepath.with_name(f".tmp-{image_filepath.name}")
+    temporary_filepath.unlink(missing_ok=True)
+    try:
+        if new or not image_filepath.exists():
+            context = system.create_file(temporary_filepath, disc_format, title=title or "")
+        else:
+            shutil.copyfile(image_filepath, temporary_filepath)
+            context = system.from_file(temporary_filepath)
+        with context as disc:
+            if title is not None:
+                disc.title = title
+            for name, data, load, exec_address in programs:
+                (disc.root / name).write_bytes(data, load_address=load, exec_address=exec_address)
+            if boot is not None:
+                (disc.root / "!BOOT").write_bytes(f"*RUN {boot}\r".encode("ascii"), load_address=0, exec_address=0)
+                disc.boot_option = BootOption.EXEC
+        os.replace(temporary_filepath, image_filepath)
+    except OaknutException as exc:
+        raise ValueError(f"{image_filepath.name}: {exc}") from exc
+    finally:
+        temporary_filepath.unlink(missing_ok=True)
 
 
 def write_zip(archive_filepath: Path, programs: list[tuple[str, bytes, int, int]], *,

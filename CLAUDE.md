@@ -10,7 +10,7 @@ of Pandora (`docs/analysis/pandora-executables.md`).
 ```sh
 uv sync
 uv run pytest                       # all tests; every test vector must pass
-uv run panasm asm examples/hello.s --disc /tmp/hello.adl --boot
+uv run panasm asm examples/hello.s --disc /tmp/hello.ssd --boot
 ```
 
 ## Layout
@@ -22,7 +22,7 @@ uv run panasm asm examples/hello.s --disc /tmp/hello.adl --boot
 - `src/panasm/encoder.py`: instruction encoding, operand checks and warnings.
 - `src/panasm/assembler.py`: passes, symbols, layout and directives.
 - `src/panasm/isa.py`: the instruction table (`data/instructions.tsv`) and processor sets.
-- `src/panasm/output.py`, `cli.py`: output files, ADFS images (through oaknut), the command line.
+- `src/panasm/output.py`, `cli.py`: output files, DFS and ADFS images (through oaknut), the command line.
 - `src/panasm/diagnostics.py`: spans, diagnostics and their rendering.
 
 ## Rules

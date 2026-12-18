@@ -10,8 +10,8 @@ from panasm import __version__, isa
 from panasm.assembler import Assembler
 from panasm.diagnostics import DiagnosticSink, render, render_summary
 from panasm.expr import K
-from panasm.output import (acorn_name_problem, format_listing, parse_address, read_program, write_binary,
-                           write_disc, write_inf, write_zip)
+from panasm.output import (acorn_name_problem, check_disc, format_listing, is_dfs_image, parse_address, read_program,
+                           write_binary, write_disc, write_inf, write_zip)
 
 
 class AddressType(click.ParamType):
@@ -61,7 +61,7 @@ def main():
     """A modern assembler for the NS32000 family, in National Semiconductor's syntax.
 
     It produces flat binaries, with INF files carrying their load and execution addresses,
-    and ADFS disc images that run them under Pandora on the Acorn 32016 second processor.
+    and DFS and ADFS disc images that run them under Pandora on the Acorn 32016 second processor.
     """
 
 
@@ -88,7 +88,7 @@ def main():
 @click.option("--warnings-as-errors", is_flag=True, help="Treat warnings as errors.")
 @click.option("--max-errors", default=50, show_default=True, help="Stop after this many errors.")
 @click.option("--disc", "disc_filepath", type=click.Path(dir_okay=False, path_type=Path),
-              help="Also put the program on this ADFS image (.ads, .adm or .adl), creating it if needed.")
+              help="Also put the program on this DFS (.ssd) or ADFS (.ads, .adm or .adl) image, creating it if needed.")
 @click.option("--boot", is_flag=True, help="With --disc: make the disc run the program on SHIFT-BREAK.")
 @click.option("--zip", "zip_filepath", type=click.Path(dir_okay=False, path_type=Path),
               help="Also put the program in this ZIP archive, with its load and execution addresses "
@@ -107,7 +107,7 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
             output_filepath = source_filepath.with_name(source_filepath.name + ".bin")
     acorn_name = acorn_name or output_filepath.stem.upper()
     if inf or disc_filepath or zip_filepath:
-        problem = acorn_name_problem(acorn_name)
+        problem = acorn_name_problem(acorn_name, dfs=disc_filepath is not None and is_dfs_image(disc_filepath))
         if problem:
             raise click.UsageError(f"'{acorn_name}' cannot be an Acorn file name: {problem}. Use --name.")
 
@@ -150,6 +150,12 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
             flush()
             sys.exit(1)
     flush()
+    programs = [(acorn_name, assembly.image, assembly.origin, exec_address)]
+    if disc_filepath:
+        try:
+            check_disc(disc_filepath, programs)         # before writing anything
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from None
 
     write_binary(assembly, output_filepath)
     written = [output_filepath]
@@ -161,14 +167,13 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
         written.append(listing_filepath)
     if disc_filepath:
         try:
-            write_disc(disc_filepath, [(acorn_name, assembly.image, assembly.origin, exec_address)],
-                       boot=acorn_name if boot else None)
+            write_disc(disc_filepath, programs, boot=acorn_name if boot else None)
         except (ValueError, OSError) as exc:
             raise click.ClickException(str(exc)) from None
         written.append(disc_filepath)
     if zip_filepath:
         try:
-            write_zip(zip_filepath, [(acorn_name, assembly.image, assembly.origin, exec_address)])
+            write_zip(zip_filepath, programs)
         except (ValueError, OSError) as exc:
             raise click.ClickException(str(exc)) from None
         written.append(zip_filepath)
@@ -186,7 +191,7 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
 @click.option("--zip", "zip_filepath", type=click.Path(dir_okay=False, path_type=Path),
               help="Also put the programs, but not !BOOT, in this ZIP archive.")
 def disc_command(image_filepath, program_filepaths, boot_name, title, new, zip_filepath):
-    """Put PROGRAMs, with their INF files, on an ADFS floppy IMAGE (.ads, .adm or .adl).
+    """Put PROGRAMs, with their INF files, on a DFS (.ssd) or ADFS (.ads, .adm or .adl) floppy IMAGE.
 
     An existing image (or archive) is updated: programs of the same name are replaced.
     """

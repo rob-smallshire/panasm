@@ -1,12 +1,14 @@
-"""The command line: output files, INF sidecars, ADFS images and ZIP archives."""
+"""The command line: output files, INF sidecars, DFS and ADFS images and ZIP archives."""
 import struct
 import zipfile
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 from oaknut.adfs import ADFS
+from oaknut.dfs import DFS
 from oaknut.file.inf import read_inf_file
 from oaknut.zip.api import list_archive
 
@@ -77,6 +79,81 @@ def test_disc_command_adds_programs(tmp_path):
     with ADFS.from_file(image, read_only=True) as adfs:
         names = sorted(p.name for p in adfs.root.iterdir())
     assert names == ["!BOOT", "ONE", "TWO"]
+
+
+def dfs_catalogue(image_filepath):
+    """A DFS image's files as (load, execution address, data) by name, and its boot option, decoded here
+    independently of oaknut: names in sector 0, and addresses, with their top bits packed together, in sector 1."""
+    image = image_filepath.read_bytes()
+    names, details = image[:0x100], image[0x100:0x200]
+    files = {}
+    for n in range(8, details[5] + 8, 8):
+        name = chr(names[n + 7] & 0x7F) + "." + names[n:n + 7].decode("ascii").rstrip()
+        load, exec_address, length = struct.unpack_from("<HHH", details, n)
+        top, start = details[n + 6], details[n + 7]
+        start = (start | (top & 3) << 8) * 256
+        length |= (top >> 4 & 3) << 16
+        files[name] = (load | (top >> 2 & 3) << 16, exec_address | (top >> 6 & 3) << 16, image[start:start + length])
+    return files, details[6] >> 4
+
+
+def test_dfs_disc_with_boot(tmp_path):
+    image = tmp_path / "hello.ssd"
+    result = run("asm", EXAMPLES_DIRPATH / "hello.s", "-o", tmp_path / "HELLO", "--disc", image, "--boot")
+    assert result.exit_code == 0, result.output
+    assert image.stat().st_size == 80 * 10 * 256
+    files, boot_option = dfs_catalogue(image)
+    assert files["$.HELLO"] == (0x1000, 0x1000, (tmp_path / "HELLO").read_bytes())
+    assert files["$.!BOOT"][2] == b"*RUN HELLO\r" and boot_option == 3
+
+
+def test_dfs_disc_keeps_18_bit_addresses(tmp_path):
+    source, image = tmp_path / "high.s", tmp_path / "high.ssd"
+    source.write_text(".org H'2F000\nNOP\ngo: NOP\n")
+    assert run("asm", source, "--exec", "go", "--disc", image).exit_code == 0
+    assert dfs_catalogue(image)[0]["$.HIGH"][:2] == (0x2F000, 0x2F001)
+
+
+def test_disc_command_updates_a_dfs_disc(tmp_path):
+    image = tmp_path / "tests.ssd"
+    for name, org in (("one", "H'1000"), ("two", "H'2000"), ("one", "H'3000")):
+        (tmp_path / f"{name}.s").write_text(f".org {org}\nNOP\n")
+        assert run("asm", tmp_path / f"{name}.s").exit_code == 0
+        result = run("disc", image, tmp_path / name, "--title", "TESTS")
+        assert result.exit_code == 0, result.output
+    assert {k: v[0] for k, v in dfs_catalogue(image)[0].items()} == {"$.ONE": 0x3000, "$.TWO": 0x2000}
+    with DFS.from_file(image, read_only=True) as dfs:
+        assert dfs.title.rstrip() == "TESTS"
+    assert run("disc", image, tmp_path / "two", "--new").exit_code == 0
+    assert list(dfs_catalogue(image)[0]) == ["$.TWO"]
+
+
+def test_dfs_limits_are_errors_and_nothing_is_written(tmp_path):
+    source, image = tmp_path / "prog.s", tmp_path / "prog.ssd"
+    source.write_text(".org H'30000\nNOP\n")
+    result = run("asm", source, "--disc", image)
+    assert result.exit_code == 1 and "load address H'30000 is too high for DFS" in result.output
+    result = run("asm", source, "--load", "0x1000", "--name", "LONGNAME", "--disc", image)
+    assert result.exit_code != 0 and "DFS allows 7" in result.output
+    result = run("asm", source, "--disc", tmp_path / "prog.img")
+    assert result.exit_code == 1 and "must be .ssd" in result.output
+    assert [p.name for p in tmp_path.iterdir()] == ["prog.s"]
+    assert run("asm", source, "--name", "LONGNAME", "--disc", tmp_path / "prog.adl").exit_code == 0
+    result = run("disc", image, tmp_path / "prog")                          # by way of its INF file
+    assert result.exit_code == 1 and "DFS allows 7" in result.output and not image.exists()
+
+
+@pytest.mark.parametrize("suffix, size", ((".ssd", 150_000), (".ads", 120_000)))
+def test_a_full_disc_is_an_error_and_leaves_the_disc_alone(tmp_path, suffix, size):
+    image = tmp_path / f"full{suffix}"
+    for name in ("one", "two"):
+        (tmp_path / f"{name}.s").write_text(f".org H'1000\n.blkb {size}\n")
+    assert run("asm", tmp_path / "one.s", "--disc", image).exit_code == 0
+    before = image.read_bytes()
+    result = run("asm", tmp_path / "two.s", "--disc", image)
+    assert result.exit_code == 1 and f"full{suffix}: " in result.output, result.output
+    assert image.read_bytes() == before
+    assert not list(tmp_path.glob(".tmp-*"))
 
 
 def sparkfs_fields(info):

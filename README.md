@@ -11,12 +11,12 @@ own assembly syntax.
 
 panasm's first job is writing test programs for the Acorn 32016 second processor, to settle
 questions about the real NS32016's behaviour. It produces flat binaries with INF files, and
-ADFS disc images that boot straight into a program under Acorn's Pandora ROM, and ZIP
+DFS and ADFS disc images that boot straight into a program under Acorn's Pandora ROM, and ZIP
 archives that keep the programs' addresses for copying to an Econet file server.
 
 ```
-$ panasm asm examples/hello.s --disc hello.adl --boot
-examples/hello.s: 21 bytes at H'1000, exec H'1000; wrote examples/hello, examples/hello.inf, hello.adl
+$ panasm asm examples/hello.s --disc hello.ssd --boot
+examples/hello.s: 21 bytes at H'1000, exec H'1000; wrote examples/hello, examples/hello.inf, hello.ssd
 ```
 
 - **National's syntax**, as in the *Series 32000 Instruction Set Reference Manual* and the
