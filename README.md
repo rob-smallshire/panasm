@@ -49,6 +49,9 @@ or `pip install panasm`. It needs Python 3.12 or later.
 
 The [NS32000 Guide](https://rob-smallshire.github.io/ns32000-guide/) describes the processors themselves.
 
+[ns32k-probe](https://github.com/rob-smallshire/ns32k-probe) is a large example of panasm at work: programs that measure how a
+real NS32016 behaves, run on an Acorn 32016 second processor.
+
 ## Development
 
 ```sh
