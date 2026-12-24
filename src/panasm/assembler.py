@@ -1,10 +1,13 @@
-"""The assembler: reads source, lays it out, and produces a flat binary image.
+"""The assembler: reads source, lays it out, and produces a flat binary image or an object module.
 
 Layout is iterative, as the specification's 4.7 requires. Every displacement starts at the
 shortest size, 1 byte. Each pass assembles the whole program with the symbol values of the
 previous pass and grows any displacement that no longer fits. Displacements never shrink, so
 the passes converge. A final pass, with the converged values, reports diagnostics and produces
 the output.
+
+An object module has several areas. Each has its own bytes and location counter, and addresses are offsets
+in an area. What the linker must fill in is recorded as a reference: in the link table, or in data.
 """
 from __future__ import annotations
 
@@ -13,14 +16,14 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from panasm import isa
+from panasm import __version__, aof, isa
 from panasm.diagnostics import (AssemblyError, Diagnostic, DiagnosticSink, Severity, SourceFile, Span,
                                 TooManyErrors, error, suggest)
-from panasm.encoder import Encoder, minimal_disp_size
-from panasm.expr import K, Cursor, EvalContext, Str, Value, encode_text, evaluate, number, parse_expression
+from panasm.encoder import PROGRAM_KEY, STATIC_KEY, Encoder, minimal_disp_size
+from panasm.expr import K, Cursor, EvalContext, Import, Str, Value, encode_text, evaluate, number, parse_expression
 from panasm.lexer import T, Token
-from panasm.parser import (ExprOp, MemRelOp, RegOp, RelativeOp, Statement, check_symbol_name, parse_line,
-                           parse_operand)
+from panasm.parser import (ExprOp, ExternalOp, Label, MemRelOp, RegOp, RelativeOp, Statement, check_symbol_name,
+                           parse_line, parse_operand)
 
 MAX_PASSES = 50
 MAX_INCLUDE_DEPTH = 32
@@ -35,13 +38,16 @@ IGNORED_DIRECTIVES = {".TITLE", ".SUBTITLE", ".EJECT", ".LIST", ".NOLIST", ".WID
                       ".SOURCE", ".ROUTINE", ".ROUTINES", ".BEGINBLK", ".ENDBLK", ".BEGINTYP", ".ENDTYP",
                       ".BEGINVAR", ".ENDVAR"}
 UNSUPPORTED_DIRECTIVES = {
-    ".STATIC": "static (SB-relative) sections",
     ".LOC": "frame and stack location scopes",
     ".PROC": "procedure directives", ".RETURNS": "procedure directives", ".VAR": "procedure directives",
     ".BEGIN": "procedure directives", ".ENDPROC": "procedure directives",
-    ".MODULE": "modules", ".IMPORT": "imports", ".IMPORTP": "imports", ".EXPORT": "exports",
-    ".EXPORTP": "exports", ".COMM": "common blocks", ".FIELD": "bit fields",
+    ".FIELD": "bit fields",
 }
+OBJECT_DIRECTIVES = {".MODULE", ".STATIC", ".AREA", ".IMPORT", ".IMPORTP", ".EXPORT", ".EXPORTP", ".COMM",
+                     ".DESCRIPTOR", ".HANDLER"}
+AREA_ATTRIBUTES = {"READONLY": aof.READONLY, "NOINIT": aof.NOINIT}
+MAX_AREA_ALIGNMENT = 1024  # AOF84 7
+OUTPUT_FORMATS = ("binary", "aof")
 OTHER_DIRECTIVES = {".ALIGN", ".ORG", ".EQU", ".ENTRY", ".INCLUDE", ".DSECT", ".ENDSEG", ".PROGRAM"}
 
 
@@ -50,7 +56,7 @@ class Symbol:
     name: str
     value: Value
     span: Span | None
-    kind: str  # label, equ or define
+    kind: str  # label, equ, define, import or common
 
 
 @dataclass
@@ -58,11 +64,13 @@ class ListingLine:
     statement: Statement
     address: int | None
     data: bytes
+    area: str | None = None  # in an object module
 
 
 @dataclass
 class Assembly:
-    """The result of a successful assembly."""
+    """The result of a successful assembly. For an object module, `image` is the object file's bytes, and
+    `module` describes it."""
     origin: int
     origin_given: bool  # by a load address or .org
     image: bytes
@@ -70,6 +78,7 @@ class Assembly:
     symbols: dict[str, Symbol]
     listing: list[ListingLine]
     diagnostics: DiagnosticSink
+    module: aof.Module | None = None
 
     @property
     def end(self) -> int:
@@ -79,9 +88,14 @@ class Assembly:
 class Assembler(EvalContext):
     def __init__(self, cpu: str = isa.DEFAULT_PROCESSOR_SET, *, load_address: int | None = None,
                  include_dirpaths: list[Path] | None = None, defines: dict[str, int] | None = None,
-                 errata: bool = True, sink: DiagnosticSink | None = None):
+                 errata: bool = True, sink: DiagnosticSink | None = None, output_format: str = "binary",
+                 timestamp: str = ""):
         if cpu not in isa.PROCESSOR_SETS:
             raise ValueError(f"unknown processor set {cpu!r}")
+        if output_format not in OUTPUT_FORMATS:
+            raise ValueError(f"unknown output format {output_format!r}")
+        self.object_format = output_format == "aof"
+        self.timestamp = timestamp  # recorded in an object module
         self.pset = isa.PROCESSOR_SETS[cpu]
         self.load_address = load_address
         self.include_dirpaths = list(include_dirpaths or [])
@@ -109,6 +123,7 @@ class Assembler(EvalContext):
         return self.assemble_source(SourceFile(name, text))
 
     def assemble_source(self, source: SourceFile) -> Assembly | None:
+        self.default_module_name = source.filepath.stem if source.filepath else ""
         try:
             self._load(source, depth=0)
             for i, stmt in enumerate(self.statements):
@@ -129,6 +144,13 @@ class Assembler(EvalContext):
             return None
         if self.sink.error_count:
             return None
+        if self.object_format:
+            module = self._object_module()
+            if problem := module.name and aof.name_problem(module.name):
+                self.sink.error(f"'{module.name}' cannot be the module's name: {problem}",
+                                help="name it with .module")
+                return None
+            return Assembly(0, False, module.encode(), None, self._symbols, self.listing, self.sink, module)
         return Assembly(self.origin, self.origin_given, bytes(self.image), self.entry, self._symbols,
                         self.listing, self.sink)
 
@@ -192,22 +214,26 @@ class Assembler(EvalContext):
         self.location = self.origin
         self.entry: int | None = None
         self.dsect: int | None = None  # the location counter inside a .dsect, or None
+        if self.object_format:
+            self._start_module()
         for name, value in self.defines.items():
             self._symbols[name] = Symbol(name, number(value), None, "define")
         for stmt in self.statements:
             self.stmt = stmt
             self.slot = 0
             start = self.location
-            before = len(self.image)
+            image, area_key, before = self.image, self.area_key, len(self.image)
             try:
                 self._statement(stmt)
             except AssemblyError as exc:
                 self.reporter.report(exc.diagnostic)
             if final:
                 self.listing.append(ListingLine(stmt, start if self.dsect is None else None,
-                                                bytes(self.image[before:])))
+                                                bytes(image[before:]), area_key))
         if final and self.dsect is not None:
             self.sink.error("a .dsect is not closed by .endseg", None)
+        if final and self.object_format:
+            self._resolve_exports()
         return {k: s.value for k, s in self._symbols.items()}
 
     def warn(self, message: str, span: Span | None, label: str = "", **kwargs) -> None:
@@ -250,6 +276,12 @@ class Assembler(EvalContext):
 
     def define(self, name: str, value: Value, span: Span, kind: str) -> None:
         old = self._symbols.get(name)
+        if old is not None and "import" in (kind, old.kind) and kind != old.kind and old.span is not None:
+            self.reporter.report(Diagnostic(
+                Severity.ERROR, f"'{name}' is both imported and defined in this file", span,
+                related=[(old.span, "imported here" if old.kind == "import" else "defined here")],
+                help="remove the import; use .export or .exportp if other modules need the symbol"))
+            return
         if old is not None:
             diag = Diagnostic(Severity.ERROR, f"'{name}' is already defined", span, "defined again here")
             if old.span is not None:
@@ -279,6 +311,8 @@ class Assembler(EvalContext):
         if self.dsect is not None:
             raise error("a .dsect can only reserve space, not contain data or instructions", span,
                         help="use .blkb, .blkw, .blkd and so on in a .dsect, and close it with .endseg")
+        if any(data):
+            self._check_initialised(span)
         self.image += data
         self.location += len(data)
 
@@ -293,7 +327,12 @@ class Assembler(EvalContext):
             if self.dsect is not None:
                 self.define(label.name, number(self.dsect), label.span, "label")
             else:
-                self.define(label.name, Value(K.ADDRESS, self.location), label.span, "label")
+                self.define(label.name, Value(K.ADDRESS, self.location, area=self.area_key), label.span, "label")
+            if label.exported and self.object_format:
+                self.reporter.report(Diagnostic(
+                    Severity.ERROR, f"'{label.name}::' does not say whether it exports a procedure or data",
+                    label.span, help=f"write '{label.name}:', and .exportp {label.name} for a procedure or "
+                                     f".export {label.name} for data"))
         if stmt.op is None:
             return
         if name.startswith("."):
@@ -302,10 +341,13 @@ class Assembler(EvalContext):
         if self.dsect is not None:
             raise error("instructions cannot appear in a .dsect", stmt.op.span,
                         help="close the .dsect with .endseg first")
+        if self.object_format and self.area_key != PROGRAM_KEY:
+            raise error(f"instructions can only appear in .program, not in {self.area_key}", stmt.op.span,
+                        help="write .program first")
         self.emit(self.encoder.encode(stmt), stmt.op.span)
 
     def directive_names(self):
-        names = set(DATA_DIRECTIVES) | set(FLOAT_DIRECTIVES) | set(BLOCK_DIRECTIVES) | OTHER_DIRECTIVES
+        names = set(DATA_DIRECTIVES) | set(FLOAT_DIRECTIVES) | set(BLOCK_DIRECTIVES) | OTHER_DIRECTIVES | OBJECT_DIRECTIVES
         return {n.lower() for n in names}
 
     def _directive(self, stmt: Statement, name: str) -> None:
@@ -325,16 +367,28 @@ class Assembler(EvalContext):
             self._dsect(stmt)
         elif name == ".ENDSEG":
             self._no_operands(stmt)
-            if self.dsect is None:
+            if self.dsect is not None:
+                self.dsect = None
+            elif self.object_format and self.area_stack:
+                self._select(self.area_stack.pop())
+            else:
                 raise error(".endseg without a .dsect", stmt.op.span)
-            self.dsect = None
         elif name == ".PROGRAM":
-            self._no_operands(stmt)  # all code is program-relative already
+            self._no_operands(stmt)
+            if self.object_format:
+                self._enter_area(stmt, PROGRAM_KEY)
+            # In a flat binary all code is program-relative already.
+        elif name in OBJECT_DIRECTIVES:
+            if not self.object_format:
+                raise error(f"{stmt.op.text} is only for object modules", stmt.op.span,
+                            notes=["panasm is producing a flat binary, which has one area and is not linked"],
+                            help="--format aof produces an Acorn object module")
+            self._object_directive(stmt, name)
         elif name in IGNORED_DIRECTIVES:
             pass
         elif name in UNSUPPORTED_DIRECTIVES:
             raise error(f"{stmt.op.text} is not supported yet", stmt.op.span,
-                        notes=[f"panasm produces flat binaries, and does not yet implement {UNSUPPORTED_DIRECTIVES[name]}"])
+                        notes=[f"panasm does not yet implement {UNSUPPORTED_DIRECTIVES[name]}"])
         else:
             raise error(f"unknown directive '{stmt.op.text}'", stmt.op.span,
                         help=suggest(stmt.op.text, self.directive_names()))
@@ -393,7 +447,9 @@ class Assembler(EvalContext):
                             help="separate values with commas")
             v = evaluate(node, self)
             n = 0
-            if v.known:
+            if self.object_format and v.known and v.kind in (K.ADDRESS, K.EXTERNAL):
+                self._relocate(self._data_reference(v, stmt, size, signed, node.span), len(out), count, node.span)
+            elif v.known:
                 if v.kind not in (K.NUMBER, K.ADDRESS):
                     hint = "use .float or .long for floating-point data" if v.kind is K.FLOAT else None
                     raise error(f"{stmt.op.text} needs a number or address, but this is {v.describe()}",
@@ -457,12 +513,20 @@ class Assembler(EvalContext):
                 raise error(f"the {what} must be a number", stmt.operands_span)
         if n.num <= 0:
             raise error(f"the alignment must be positive, not {n.num}", stmt.operands_span)
+        if self.object_format and self.dsect is None:
+            if n.num & (n.num - 1) or n.num > MAX_AREA_ALIGNMENT:
+                raise error(f"an object module can only align to a power of 2 up to {MAX_AREA_ALIGNMENT}, not {n.num}",
+                            stmt.operands_span)
+            self.area.align = max(self.area.align, n.num)
         if self.dsect is not None:
             self.dsect += (k.num - self.dsect) % n.num
         else:
             self.emit(bytes((k.num - self.location) % n.num), stmt.op.span)
 
     def _org(self, stmt: Statement) -> None:
+        if self.object_format:
+            raise error(".org cannot be used in an object module", stmt.op.span,
+                        notes=["the linker decides where each area goes"], help="remove it; use .blkb to leave a gap")
         self._count(stmt, 1, 1)
         v = self._single_expr(stmt.operands[0], "the address")
         if not v.known:
@@ -491,6 +555,8 @@ class Assembler(EvalContext):
         v = self._single_expr(stmt.operands[0], "the entry point")
         if v.known and v.kind not in (K.ADDRESS, K.NUMBER):
             raise error(f".entry needs a label or address, but this is {v.describe()}", stmt.operands_span)
+        if self.object_format and v.known and (v.kind is not K.ADDRESS or v.area != PROGRAM_KEY):
+            raise error(f"the entry point must be a label in .program, but this is {v.describe()}", stmt.operands_span)
         if self.entry is not None and self.final:
             raise error("the entry point is already set by an earlier .entry", stmt.op.span)
         self.entry = v.num
@@ -531,7 +597,266 @@ class Assembler(EvalContext):
                 raise error("the displacements must be numbers", span)
             value = Value(K.BASED, d2.num, reg=syntax.base, inner=d1.num, size=d2.size,
                           known=d1.known and d2.known)
+        elif self.object_format and isinstance(syntax, ExternalOp):
+            self.encoder._reject_explicit_link(syntax)
         else:
             raise error(".equ can bind a number, an address, a register, or a register-relative or "
                         "memory-relative mode", span)
         self.define(label.name, value, label.span, "equ")
+
+    # --- object modules -----------------------------------------------------------------
+
+    def _start_module(self) -> None:
+        self.areas: dict[str, aof.Area] = {}
+        self.area_stack: list[str] = []
+        self.links: dict[aof.Reference, int] = {}  # the link table: each entry's index
+        self.exports: dict[str, tuple[Label, Import]] = {}  # by local name
+        self.module_name: str | None = None
+        self.handler: int | None = None
+        self._area(PROGRAM_KEY, aof.READONLY | aof.PIC | aof.SHARED | aof.CODE)
+        self._area(STATIC_KEY)
+        self._select(PROGRAM_KEY)
+
+    def _area(self, key: str, flags: int = 0, name: str = "") -> aof.Area:
+        return self.areas.setdefault(key, aof.Area(key, flags, name))
+
+    def _select(self, key: str) -> None:
+        self.area_key = key
+        self.area = self.areas[key]
+        self.image = self.area.data
+        self.location = len(self.image)
+
+    def _enter_area(self, stmt: Statement, key: str) -> None:
+        if self.dsect is not None:
+            raise error(f"{stmt.op.text} cannot appear in a .dsect", stmt.op.span,
+                        help="close the .dsect with .endseg first")
+        self.area_stack.append(self.area_key)
+        self._select(key)
+
+    def link_index(self, ref: aof.Reference) -> int:
+        """The index of the link table entry for a reference. Everything that uses it shares one entry."""
+        return self.links.setdefault(ref, len(self.links))
+
+    def procedure_reference(self, v: Value, span: Span) -> aof.Reference | None:
+        """How the linker is to make a procedure's descriptor, or None if the value is not a procedure."""
+        if v.kind is K.EXTERNAL and v.external.procedure:
+            return aof.Reference(aof.Mode.PROCEDURE, module=v.external.module, name=v.external.name)
+        if v.kind is K.ADDRESS and v.area == PROGRAM_KEY:
+            return aof.Reference(aof.Mode.LOCAL_PROCEDURE, v.num)
+        if v.kind is K.EXTERNAL:
+            raise error(f"{v.describe()} was imported as data, not as a procedure", span,
+                        help="import it with .importp")
+        return None
+
+    def _object_directive(self, stmt: Statement, name: str) -> None:
+        if name == ".STATIC":
+            self._no_operands(stmt)
+            self._enter_area(stmt, STATIC_KEY)
+        elif name == ".AREA":
+            self._named_area(stmt)
+        elif name == ".MODULE":
+            self._module(stmt)
+        elif name in (".IMPORT", ".IMPORTP"):
+            for group in stmt.operands or [None]:
+                label, external = self._alias(stmt, group, procedure=name == ".IMPORTP")
+                self._import(label, external)
+        elif name in (".EXPORT", ".EXPORTP"):
+            for group in stmt.operands or [None]:
+                label, external = self._alias(stmt, group, procedure=name == ".EXPORTP")
+                self._export(label, external)
+        elif name == ".COMM":
+            self._common(stmt)
+        elif name == ".DESCRIPTOR":
+            self._descriptors(stmt)
+        elif name == ".HANDLER":
+            self._count(stmt, 1, 1)
+            v = self._single_expr(stmt.operands[0], "the handler")
+            if v.known and (v.kind is not K.ADDRESS or v.area != PROGRAM_KEY):
+                raise error(f"the handler must be a label in .program, but this is {v.describe()}",
+                            stmt.operands_span)
+            if self.handler is not None:
+                raise error("the handler is already set by an earlier .handler", stmt.op.span)
+            self.handler = v.num
+
+    def _named_area(self, stmt: Statement) -> None:
+        self._count(stmt, 1, 1 + len(AREA_ATTRIBUTES))
+        words = []
+        for group in stmt.operands:
+            if len(group) != 2 or group[0].kind is not T.IDENT:
+                raise error(f"expected a name, found {group[0].describe()}", group[0].span,
+                            help=".area takes a name, then READONLY or NOINIT")
+            words.append(group[0])
+        name, *attributes = words
+        check_symbol_name(name)
+        if name.text.startswith("."):
+            raise error("an area's name cannot start with '.'", name.span,
+                        help="the predefined areas are selected with .program and .static")
+        flags = 0
+        for word in attributes:
+            if word.text.upper() not in AREA_ATTRIBUTES:
+                raise error(f"unknown area attribute '{word.text}'", word.span,
+                            help=suggest(word.text, AREA_ATTRIBUTES) or "the attributes are READONLY and NOINIT")
+            flags |= AREA_ATTRIBUTES[word.text.upper()]
+        old = self.areas.get(name.text)
+        if old is not None and attributes and old.flags != flags:
+            raise error(f"the area '{name.text}' was declared with different attributes", stmt.operands_span,
+                        help="give the attributes the first time only")
+        self._area(name.text, flags)
+        self._enter_area(stmt, name.text)
+
+    def _module(self, stmt: Statement) -> None:
+        self._count(stmt, 1, 1)
+        tok = stmt.operands[0][0]
+        if len(stmt.operands[0]) != 2 or tok.kind not in (T.IDENT, T.STRING):
+            raise error(".module takes one name", stmt.operands_span, help="write .module name, or .module 'name'")
+        name = tok.value if tok.kind is T.STRING else tok.text
+        self._check_external_name(name, tok.span)
+        if self.module_name is not None:
+            raise error("the module is already named by an earlier .module", stmt.op.span)
+        self.module_name = name
+
+    @staticmethod
+    def _check_external_name(name: str, span: Span) -> None:
+        problem = aof.name_problem(name)
+        if problem:
+            raise error(f"'{name}' cannot be a name in an object module: {problem}", span)
+
+    def _alias(self, stmt: Statement, group: list[Token] | None, procedure: bool) -> tuple[Label, Import]:
+        """symbol, symbol = 'external', or symbol = 'module':'external'."""
+        if group is None:
+            raise error(f"{stmt.op.text} takes at least one symbol", stmt.op.span)
+        cur = Cursor(group)
+        tok = cur.advance()
+        if tok.kind is not T.IDENT:
+            raise error(f"expected a symbol, found {tok.describe()}", tok.span)
+        if tok.text.upper() in isa.RESERVED_WORDS:
+            raise error(f"'{tok.text}' is a reserved word and cannot be used as a symbol", tok.span,
+                        help=f"give it another name here: {stmt.op.text} _{tok.text} = '{tok.text}'")
+        module, name, span = "", tok.text, tok.span
+        if cur.accept_punct("="):
+            strings = [cur.advance()]
+            if stmt.op_name in (".IMPORT", ".IMPORTP") and cur.accept_punct(":"):
+                strings.append(cur.advance())
+            for s in strings:
+                if s.kind is not T.STRING:
+                    raise error(f"expected a name in quotes, found {s.describe()}", s.span,
+                                help=f"write {stmt.op.text} {tok.text} = 'name'")
+                self._check_external_name(s.value, s.span)
+            name, span = strings[-1].value, strings[-1].span
+            module = strings[0].value if len(strings) == 2 else ""
+        if not cur.at_end():
+            raise error(f"unexpected {cur.tok.describe()} after the symbol", cur.tok.span,
+                        help="separate symbols with commas")
+        self._check_external_name(name, span)
+        return Label(tok.text, tok.span), Import(module, name, procedure)
+
+    def _import(self, label: Label, external: Import) -> None:
+        value = Value(K.EXTERNAL, external=external)
+        old = self._symbols.get(label.name)
+        if old is not None and old.kind == "import":
+            if old.value != value:
+                raise error(f"'{label.name}' is already imported differently", label.span,
+                            related=[(old.span, "first imported here")])
+            return
+        self.define(label.name, value, label.span, "import")
+
+    def _export(self, label: Label, external: Import) -> None:
+        old = self.exports.setdefault(label.name, (label, external))
+        if old[1] != external:
+            raise error(f"'{label.name}' is already exported differently", label.span,
+                        related=[(old[0].span, "first exported here")])
+
+    def _common(self, stmt: Statement) -> None:
+        if len(stmt.operands) % 2 or not stmt.operands:
+            raise error(".comm takes pairs of a name and a size", stmt.operands_span or stmt.op.span,
+                        help="write .comm name, size")
+        for name_group, size_group in zip(stmt.operands[::2], stmt.operands[1::2]):
+            label, external = self._alias(stmt, name_group, procedure=False)
+            size = self._single_expr(size_group, "the size")
+            if size.known and (size.kind is not K.NUMBER or size.num <= 0):
+                raise error("a common area's size must be a positive number", size_group[0].span)
+            key = f".comm {external.name}"
+            if any(k.lower() == key.lower() for k in self.areas):
+                raise error(f"the common area '{external.name}' is already declared", label.span,
+                            notes=["the names of areas are not case-sensitive"])
+            self._area(key, aof.COMMON_FLAGS, external.name).size = size.num
+            self.define(label.name, Value(K.ADDRESS, 0, area=key), label.span, "common")
+
+    def _check_initialised(self, span: Span) -> None:
+        if self.object_format and self.area.flags & aof.NOINIT:
+            raise error(f"the NOINIT area {self.area_key} can only reserve space", span,
+                        help="use .blkb, .blkw, .blkd and so on, or put the data in .static")
+
+    def _check_relocatable(self, span: Span) -> None:
+        if self.dsect is not None:
+            return  # emit() reports it
+        self._check_initialised(span)
+        if self.area_key == PROGRAM_KEY:
+            raise error(".program cannot hold an address or a descriptor for the linker to fill in", span,
+                        notes=["the code area is position-independent, and may be shared between processes"],
+                        help="put it in .static; within .program, a difference such as label - table is allowed")
+
+    def _relocate(self, ref: aof.Reference, offset: int, count: int, span: Span) -> None:
+        """Have the linker fill doublewords that the current statement is about to emit."""
+        self._check_relocatable(span)
+        self.area.relocations += [(self.location + offset + 4 * i, ref) for i in range(count)]
+
+    def _data_reference(self, v: Value, stmt: Statement, size: int, signed: bool, span: Span) -> aof.Reference:
+        if size != 4 or signed:
+            raise error(f"{stmt.op.text} cannot hold {v.describe()}", span,
+                        notes=["the linker can only fill in a whole double word"], help="use .double")
+        if v.kind is K.ADDRESS:
+            return aof.Reference(aof.Mode.AREA, v.num, area=v.area)
+        if v.external.procedure:
+            raise error(f".double cannot hold {v.describe()}", span,
+                        help="use .descriptor for a pointer to a procedure")
+        return aof.Reference(aof.Mode.SYMBOL, v.num, module=v.external.module, name=v.external.name)
+
+    def _descriptors(self, stmt: Statement) -> None:
+        self._count(stmt, 1, 10**9)
+        for n, group in enumerate(stmt.operands):
+            v = self._single_expr(group, "the procedure")
+            span = group[0].span
+            if not v.known:
+                continue
+            ref = self.procedure_reference(v, span)
+            if ref is None:
+                raise error(f".descriptor needs the name of a procedure, but this is {v.describe()}", span,
+                            help="it must be a label in .program, or imported with .importp")
+            self._relocate(ref, 4 * n, 1, span)
+        self.emit(bytes(4 * len(stmt.operands)), stmt.op.span)
+
+    def _resolve_exports(self) -> None:
+        """Work out the exported symbols, once every symbol is defined."""
+        self.exported: list[aof.Symbol] = []
+        seen: dict[str, Label] = {}
+        for label, external in self.exports.values():
+            try:
+                if external.name in seen:
+                    raise error(f"'{external.name}' is already exported", label.span,
+                                related=[(seen[external.name].span, "first exported here")])
+                seen[external.name] = label
+                self.exported.append(self._exported_symbol(label, external))
+            except AssemblyError as exc:
+                self.sink.report(exc.diagnostic)
+
+    def _exported_symbol(self, label: Label, external: Import) -> aof.Symbol:
+        v = self.lookup(label.name, label.span)
+        if external.procedure:
+            if v.kind is not K.ADDRESS or v.area != PROGRAM_KEY:
+                raise error(f".exportp needs a label in .program, but '{label.name}' is {v.describe()}", label.span,
+                            help=f"export data with .export {label.name}")
+            return aof.Symbol(aof.SymbolType.CODE, external.name, v.num)
+        if v.kind is K.ADDRESS:
+            return aof.Symbol(aof.SymbolType.DATA, external.name, v.num, v.area)
+        if v.kind is K.NUMBER:
+            return aof.Symbol(aof.SymbolType.ABSOLUTE, external.name, v.num)
+        raise error(f".export needs a label or a number, but '{label.name}' is {v.describe()}", label.span)
+
+    def _object_module(self) -> aof.Module:
+        areas = dict(self.areas)
+        if not areas[PROGRAM_KEY].data:  # a module of data only has no code area
+            del areas[PROGRAM_KEY]
+        name = self.module_name if self.module_name is not None else self.default_module_name
+        return aof.Module(name, areas, self.exported, list(self.links), STATIC_KEY, self.entry,
+                          self.handler, self.timestamp, f"panasm {__version__}")

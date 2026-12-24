@@ -40,8 +40,9 @@ message_end:
 
 - A comment runs from `;` to the end of the line, except inside a character constant.
 - A label is a symbol followed by `:`. Several labels may precede one statement, and a line may
-  hold only labels. `name::` marks a label as exported in National's syntax. panasm produces
-  flat binaries, which have nothing to export, so it treats `::` as `:`.
+  hold only labels. `name::` marks a label as exported in National's syntax. A flat binary has
+  nothing to export, so there panasm treats `::` as `:`. In an object module it is an error: use
+  `.export` or `.exportp`, which say whether the symbol is data or a procedure.
 - Labels may start in any column, and statements may be indented or not.
 - Mnemonics, directives, register names and reserved words are case-insensitive: `movd`,
   `MOVD` and `MovD` are the same. Symbols are case-sensitive: `Loop` and `loop` are different
@@ -278,19 +279,117 @@ memory is little-endian, unlike the displacements and immediates inside instruct
 | `.entry label` | The program's execution address, recorded in its INF file. **extension** |
 | `.include "file"` | Read another source file here. It is searched for beside the including file, then in the directories given with `-I`. **extension** |
 | `.dsect [start]` ... `.endseg` | A dummy section: labels inside are offsets from `start` (default 0), and only `.blk` and `.align` are allowed. For record layouts |
-| `.program` | Accepted. All code is program-relative already |
+| `.program` | Select the code area of an object module. Accepted in a flat binary, where all code is program-relative already |
 
 `.org`, `.entry` and `.include` are panasm's. National's assemblers produced relocatable object
-files and left placement to the linker. panasm produces flat binaries, which must say where they
-go.
+files and left placement to the linker. panasm's flat binaries must say where they go.
 
 ### Not yet supported
 
-National's module directives `.static`, `.loc`, `.module`, `.import`, `.importp`, `.export`,
-`.exportp` and `.comm`, the procedure directives `.proc`, `.returns`, `.var`, `.begin` and
+National's `.loc`, the procedure directives `.proc`, `.returns`, `.var`, `.begin` and
 `.endproc`, and `.field` are recognised, and reported as not yet supported. The listing
 directives `.title`, `.subtitle`, `.eject`, `.list`, `.nolist` and `.width`, and the debugger
 directives (`.stab`, `.source`, ...), are accepted and ignored.
+
+## Object modules
+
+`panasm asm --format aof` produces a relocatable object module in Acorn Object Format, for the `link`
+command of Panos (see [usage.md](usage.md)), instead of a flat binary. One source file is one module.
+The linker decides where everything goes, so `.org` and `@label` are errors.
+
+```
+        .program
+_main:  ADDR    text, TOS
+        CXP     _printf                 ; a procedure of another module
+        ADJSPB  -4
+        MOVD    count, R0               ; SB-relative
+        MOVD    _errno, R1              ; another module's data
+        RXP     0
+text:   .byte   'Hello', 10, 0
+
+        .static
+count:  .double 0
+next:   .double count+4                 ; the linker fills in the address
+
+        .exportp _main = 'main'
+        .importp _printf = 'printf'
+        .import  _errno = 'errno'
+```
+
+The directives are National's, except those marked as extensions. All but `.program` need `--format aof`.
+
+### Areas
+
+A module is made of areas. The source may switch between them as often as it likes, and panasm gathers
+each one's pieces in order, with no padding between them.
+
+| Directive | Meaning |
+|---|---|
+| `.program` | The code area, where assembly starts. It is read-only and position-independent, and only it can hold instructions. Constants can go here too |
+| `.static` | The writable data area that SB points to |
+| `.area name[, READONLY][, NOINIT]` | Another data area. Attributes are given the first time only. **extension** |
+| `.comm name, size, ...` | Common areas, as in FORTRAN: every module that declares one of that name shares it |
+| `.endseg` | Return to the area selected before this one. It is optional |
+
+- A `NOINIT` area can only reserve space, with `.blk` and `.align`. It takes no room in the object or in
+  the linked program. In our tests Panos 1.40 cleared it to zero, but AOF doesn't promise that.
+- Zeros in `.static` take little room in the object, but their full size in the linked program.
+- An area is aligned to the largest `.align` in it, and to at least 4 bytes. The alignment must be a power
+  of 2, up to 1024.
+- The name of a common area isn't a symbol, so `.import` in another module doesn't find it. C's global
+  variables should be exported from `.static` instead, as Acorn's C library does.
+
+### Imports and exports
+
+| Directive | Meaning |
+|---|---|
+| `.importp s, ...` | Procedures of other modules |
+| `.import s, ...` | Data and constants of other modules |
+| `.exportp s, ...` | Procedures: labels in `.program` |
+| `.export s, ...` | Data, which is a label in any area, or a constant, which is a number |
+| `.module name` | The module's name, which may be in quotes. Default: the source file's name without its extension |
+| `.entry label` | The program's entry point. A C program must not have one: the C library does. **extension** |
+| `.handler label` | The module's Panos event handler. **extension** |
+
+These may come before or after the symbols' use, and may be repeated. A file can't both import and define
+a symbol.
+
+A symbol's name in other modules can differ from its name here (**extension**): `.exportp _sp = 'sp'`.
+Use this for names that are reserved words in panasm. An import can also name the module to look in:
+`.importp write = 'IO':'XBlockWrite'`. `.comm` accepts `name = 'external'` too.
+
+External names are case-sensitive, but Panos's libraries were made without that flag, and the linker ignores
+case when it compares a name with one of theirs.
+
+### What a symbol means
+
+| Symbol | As an operand |
+|---|---|
+| a label in `.program` | program-relative |
+| a label in `.static` | `offset(SB)`; as the base of a displacement, `4(label)` is memory relative, `4(offset(SB))` |
+| a label in another area, or `.comm` | `EXT(n)+offset`, where entry n of the link table is the area's address |
+| `.import` | `EXT(n)+0`; `s+4` is `EXT(n)+4` |
+| `.importp` | an error, except in `CXP`, `LXPD` and `.descriptor` |
+
+panasm builds the link table itself, with one entry for each thing used, so `EXT(n)` can't be written with a
+number. Only two addresses in the same area can be subtracted.
+
+### Procedures and pointers
+
+A procedure called from another module is known by its *descriptor*, a double word that the linker
+makes. It isn't the procedure's address.
+
+| To | Write |
+|---|---|
+| call a procedure of any module, including this one | `CXP name`. The procedure returns with `RXP` |
+| call one within this module, without the link table | `BSR name`. The procedure returns with `RET` |
+| load a descriptor | `LXPD name, dest` |
+| put descriptors in data | `.descriptor name, ...` (**extension**) |
+| put the address of data in data | `.double name+offset`. The name may be a label or an import |
+| call through a descriptor | `CXPD where`, the place in memory that holds it, such as `-4(FP)`. A register there would be taken as a pointer to the descriptor |
+
+`.program` can't hold descriptors or addresses, because it is position-independent. Put them in
+`.static`. A difference such as `case1 - table` is a number, and can go anywhere.
 
 ## Processor sets
 

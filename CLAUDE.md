@@ -21,6 +21,7 @@ uv run panasm asm examples/hello.s --disc /tmp/hello.ssd --boot
 - `src/panasm/parser.py`: statements and operand syntax.
 - `src/panasm/encoder.py`: instruction encoding, operand checks and warnings.
 - `src/panasm/assembler.py`: passes, symbols, layout and directives.
+- `src/panasm/aof.py`: Acorn Object Format modules, for Panos's linker (`--format aof`).
 - `src/panasm/isa.py`: the instruction table (`data/instructions.tsv`) and processor sets.
 - `src/panasm/output.py`, `cli.py`: output files, DFS and ADFS images (through oaknut), the command line.
 - `src/panasm/diagnostics.py`: spans, diagnostics and their rendering.

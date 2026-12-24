@@ -50,6 +50,25 @@ second processor with an NS32016 Rev. K and an NS32081 Rev. D, recorded in ns32k
 Which revisions have which bug is from National's later sheets, collected in February 1989
 (`bug_sheets.pdf` on cpu-ns32k.net).
 
+## Acorn Object Format
+
+Object modules follow Acorn's *32016 Second Processor Object File Format* (Issue A, 1984), as described in
+ns32k-research's `docs/analysis/acorn-object-format.md`. Their use of the areas and the link table follows the
+objects in Acorn's C library. The document isn't included: it is Acorn copyright.
+
+On 2026-12-24 panasm's objects were linked and run on Panos 1.40, in Beebium's emulation of a 32016 second
+processor, alone and together with an object compiled by Acorn's C compiler 1.6. This showed that:
+
+- calls, data and procedure descriptors work in both directions between the two;
+- `link` accepts an object with no time in its header;
+- `link` doesn't recognise the entry symbol `$GO$`, which the document recommends, so `.entry` uses the older
+  define-entry command, as Acorn's C library does;
+- external names of over 31 characters, and names that differ only in case, are kept apart between two panasm
+  modules;
+- a `NOINIT` area was zero, although the program before it had filled the same memory with ones.
+
+[n32dis](https://github.com/fesh0r/n32dis) reads the objects and writes them back byte for byte, if they have a time.
+
 ## Pandora
 
 `examples/pandora.inc` takes the system call names and numbers from Acorn's *Pandora

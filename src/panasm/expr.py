@@ -9,10 +9,12 @@ Precedence follows National's GENIX assembler (docs/syntax.md, "Expressions"):
 A value is not just a number. Following GENIX, it has a kind:
 
 - NUMBER: a plain number. As an operand it is an immediate.
-- ADDRESS: a location in the program (a label, or `*`). As an operand it is program-relative.
+- ADDRESS: a location in the program (a label, or `*`). As an operand it is program-relative. In an
+  object module it is an offset in one of the module's areas, and the area decides the addressing mode.
 - FLOAT: a floating-point constant.
 - REG: a register, through a symbol bound with `.equ R3`.
 - BASED: an addressing mode with an offset, through a symbol bound with `.equ -8(FP)`.
+- EXTERNAL: a symbol imported from another module, with an offset (object modules only).
 """
 from __future__ import annotations
 
@@ -31,6 +33,14 @@ class K(enum.Enum):
     FLOAT = "floating-point value"
     REG = "register"
     BASED = "addressing mode"
+    EXTERNAL = "imported symbol"
+
+
+@dataclass(frozen=True)
+class Import:
+    module: str  # the module that exports it, or empty for any
+    name: str  # its name there
+    procedure: bool
 
 
 @dataclass(frozen=True)
@@ -43,6 +53,8 @@ class Value:
     inner: int | None = None  # BASED memory relative: the inner displacement
     size: int | None = None  # displacement size forced by :B, :W or :D
     known: bool = True  # False while a forward reference is unresolved
+    area: str | None = None  # ADDRESS in an object module: the key of its area
+    external: Import | None = None  # EXTERNAL: what is imported
 
     def describe(self) -> str:
         if self.kind is K.BASED:
@@ -50,7 +62,9 @@ class Value:
         if self.kind is K.REG:
             return f"the register {self.reg}"
         if self.kind is K.ADDRESS:
-            return "an address"
+            return f"an address in {self.area}" if self.area else "an address"
+        if self.kind is K.EXTERNAL:
+            return f"the imported {'procedure' if self.external.procedure else 'symbol'} '{self.external.name}'"
         if self.kind is K.FLOAT:
             return "a floating-point value"
         return "a number"
@@ -260,6 +274,7 @@ class EvalContext:
     """What expressions need from the assembler: symbol values and the location counter."""
 
     location: int = 0
+    area_key: str | None = None  # the current area of an object module
 
     def lookup(self, name: str, span: Span) -> Value:  # pragma: no cover - interface
         raise NotImplementedError
@@ -275,10 +290,10 @@ def evaluate(node: Node, ctx: EvalContext) -> Value:
     if isinstance(node, Sym):
         return ctx.lookup(node.name, node.span)
     if isinstance(node, Loc):
-        return Value(K.ADDRESS, ctx.location)
+        return Value(K.ADDRESS, ctx.location, area=ctx.area_key)
     if isinstance(node, Sized):
         v = evaluate(node.operand, ctx)
-        if v.kind not in (K.NUMBER, K.ADDRESS, K.BASED):
+        if v.kind not in (K.NUMBER, K.ADDRESS, K.BASED, K.EXTERNAL):
             raise error(f"a length attribute cannot apply to {v.describe()}", node.span)
         return replace(v, size=node.size)
     if isinstance(node, Unary):
@@ -352,12 +367,19 @@ def _binary(node: Binary, a: Value, b: Value) -> Value:
         raise error(f"'{op}' cannot combine {a.describe()} and {b.describe()}", node.span)
     if a.kind is K.NUMBER and b.kind is K.NUMBER:
         return number(_arith(op, a.num, b.num, node), size=size)
+    if a.kind is K.EXTERNAL or b.kind is K.EXTERNAL:
+        return _external_arithmetic(node, a, b, size)
     if a.kind is K.ADDRESS or b.kind is K.ADDRESS:
         if op == "+" and {a.kind, b.kind} == {K.ADDRESS, K.NUMBER}:
-            return Value(K.ADDRESS, a.num + b.num, size=size)
+            return Value(K.ADDRESS, a.num + b.num, size=size, area=a.area or b.area)
         if op == "-" and a.kind is K.ADDRESS and b.kind is K.NUMBER:
-            return Value(K.ADDRESS, a.num - b.num, size=size)
+            return Value(K.ADDRESS, a.num - b.num, size=size, area=a.area)
         if op == "-" and a.kind is K.ADDRESS and b.kind is K.ADDRESS:
+            if a.area != b.area:
+                raise error(f"the distance from {b.describe()} to {a.describe()} is not known until the program is "
+                            "linked", node.span,
+                            notes=["the linker places each area separately, and an object cannot hold a difference"],
+                            help="only two addresses in the same area can be subtracted")
             return number(a.num - b.num, size=size)
         raise error(f"'{op}' cannot combine {a.describe()} and {b.describe()}", node.span,
                     notes=["an address can have a number added or subtracted, and two addresses "
@@ -374,6 +396,19 @@ def _binary(node: Binary, a: Value, b: Value) -> Value:
             return replace(a, num=_arith(op, a.num, b.num, node), size=size or a.size)
         raise error(f"'{op}' cannot combine {a.describe()} and {b.describe()}", node.span)
     raise error(f"'{op}' cannot combine {a.describe()} and {b.describe()}", node.span)
+
+
+def _external_arithmetic(node: Binary, a: Value, b: Value, size: int | None) -> Value:
+    if a.kind is K.EXTERNAL and b.kind is K.EXTERNAL and node.op == "-" and a.external == b.external:
+        return number(a.num - b.num, size=size)
+    for v, other, ops in ((a, b, "+-"), (b, a, "+")):
+        if v.kind is K.EXTERNAL and other.kind is K.NUMBER and node.op in ops:
+            if v.external.procedure:
+                raise error(f"'{node.op}' cannot be applied to {v.describe()}", node.span,
+                            notes=["a procedure is known by its descriptor, which has no offset"])
+            return replace(v, num=_arith(node.op, v.num, other.num, node), size=size)
+    raise error(f"'{node.op}' cannot combine {a.describe()} and {b.describe()}", node.span,
+                notes=["an imported symbol can have a number added or subtracted; the linker can do nothing else"])
 
 
 def _arith(op: str, x: int, y: int, node: Binary) -> int:

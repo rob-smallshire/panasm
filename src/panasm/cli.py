@@ -2,16 +2,17 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import click
 
 from panasm import __version__, isa
-from panasm.assembler import Assembler
+from panasm.assembler import OUTPUT_FORMATS, Assembler
 from panasm.diagnostics import DiagnosticSink, render, render_summary
 from panasm.expr import K
-from panasm.output import (acorn_name_problem, check_disc, format_listing, is_dfs_image, parse_address, read_program,
-                           write_binary, write_disc, write_inf, write_zip)
+from panasm.output import (acorn_name_problem, check_disc, is_dfs_image, parse_address, read_program, write_binary,
+                           write_disc, write_inf, write_listing, write_zip)
 
 
 class AddressType(click.ParamType):
@@ -27,6 +28,18 @@ class AddressType(click.ParamType):
 
 
 ADDRESS = AddressType()
+AOF_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def _parse_timestamp(ctx, param, value: str | None) -> str:
+    if value is None:
+        return ""
+    if value.lower() == "now":
+        return datetime.now().strftime(AOF_DATE_FORMAT)
+    try:
+        return datetime.strptime(value, AOF_DATE_FORMAT).strftime(AOF_DATE_FORMAT)
+    except ValueError:
+        raise click.BadParameter(f"'{value}' is neither 'now' nor a time written as 2026-12-31 23:59:59") from None
 
 
 def _position(diagnostic):
@@ -62,13 +75,19 @@ def main():
 
     It produces flat binaries, with INF files carrying their load and execution addresses,
     and DFS and ADFS disc images that run them under Pandora on the Acorn 32016 second processor.
+    It also produces object modules for Panos's linker.
     """
 
 
 @main.command("asm")
 @click.argument("source_filepath", metavar="SOURCE", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("-o", "--output", "output_filepath", type=click.Path(dir_okay=False, path_type=Path),
-              help="Binary to write. Default: SOURCE without its extension.")
+              help="File to write. Default: SOURCE without its extension, or with .aof for an object module.")
+@click.option("--format", "output_format", type=click.Choice(OUTPUT_FORMATS), default="binary", show_default=True,
+              help="A flat binary, or a module in Acorn Object Format for Panos's link command.")
+@click.option("--timestamp", metavar="TIME", callback=_parse_timestamp,
+              help="With --format aof: record a time, 'now' or as 2026-12-31 23:59:59. Default: none, "
+                   "so that the same source always gives the same object.")
 @click.option("--load", "load_address", type=ADDRESS,
               help="Load address (0x1000, &1000 or H'1000). Default: the source's first .org.")
 @click.option("--exec", "exec_spec", metavar="ADDRESS|SYMBOL",
@@ -76,7 +95,7 @@ def main():
 @click.option("--cpu", type=click.Choice(sorted(isa.PROCESSOR_SETS)), default=isa.DEFAULT_PROCESSOR_SET,
               show_default=True, help="Processor set: which instructions and registers exist.")
 @click.option("--name", "acorn_name", help="Acorn file name in the INF file and on disc. Default: from the output.")
-@click.option("--inf/--no-inf", default=True, show_default=True, help="Write an INF file beside the binary.")
+@click.option("--inf/--no-inf", default=None, help="Write an INF file beside the binary. Default: yes.")
 @click.option("-l", "--listing", "listing_filepath", type=click.Path(dir_okay=False, path_type=Path),
               help="Write a listing of addresses, bytes and source, with the symbol table.")
 @click.option("-I", "--include-dir", "include_dirpaths", multiple=True,
@@ -94,14 +113,30 @@ def main():
               help="Also put the program in this ZIP archive, with its load and execution addresses "
                    "kept for RISC OS archivers: for copying to an Econet file server.")
 @click.option("--color/--no-color", default=None, help="Colour diagnostics. Default: when writing to a terminal.")
-def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, acorn_name, inf, listing_filepath,
+def asm_command(source_filepath, output_filepath, output_format, timestamp, load_address, exec_spec, cpu, acorn_name,
+                inf, listing_filepath,
                 include_dirpaths, define_texts, errata, warnings_as_errors, max_errors, disc_filepath, boot, zip_filepath, color):
-    """Assemble SOURCE into a flat binary."""
+    """Assemble SOURCE into a flat binary or an object module."""
     color = sys.stderr.isatty() if color is None else color
     defines = dict(_parse_define(t) for t in define_texts)
     if boot and not disc_filepath:
         raise click.UsageError("--boot needs --disc")
-    if output_filepath is None:
+    object_format = output_format == "aof"
+    if object_format:
+        for option, value in (("--load", load_address), ("--exec", exec_spec), ("--name", acorn_name), ("--inf", inf),
+                              ("--disc", disc_filepath), ("--zip", zip_filepath)):
+            if value is not None and value is not False:
+                raise click.UsageError(f"{option} cannot be used with --format aof: an object module is not a "
+                                       "program until Panos's link command has made it one")
+        inf = False
+    elif timestamp:
+        raise click.UsageError("--timestamp needs --format aof")
+    inf = inf is not False
+    if output_filepath is None and object_format:
+        output_filepath = source_filepath.with_suffix(".aof")
+        if output_filepath == source_filepath:
+            raise click.UsageError(f"the output would replace {source_filepath}. Use -o.")
+    elif output_filepath is None:
         output_filepath = source_filepath.with_suffix("")
         if output_filepath == source_filepath:
             output_filepath = source_filepath.with_name(source_filepath.name + ".bin")
@@ -113,7 +148,8 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
 
     sink = DiagnosticSink(max_errors=max_errors, warnings_as_errors=warnings_as_errors)
     assembler = Assembler(cpu, load_address=load_address, include_dirpaths=list(include_dirpaths),
-                          defines=defines, errata=errata, sink=sink)
+                          defines=defines, errata=errata, sink=sink, output_format=output_format,
+                          timestamp=timestamp)
     assembly = assembler.assemble_file(source_filepath)
 
     def flush():
@@ -126,6 +162,17 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
     if assembly is None:
         flush()
         sys.exit(1)
+    if assembly.module is not None:
+        flush()
+        write_binary(assembly, output_filepath)
+        written = [output_filepath]
+        if listing_filepath:
+            write_listing(assembly, listing_filepath)
+            written.append(listing_filepath)
+        sizes = ", ".join(f"{a.length} bytes in {a.key}" for a in assembly.module.areas.values() if a.length)
+        click.echo(f"{source_filepath}: module {assembly.module.name}, {sizes or 'empty'}; "
+                   f"wrote {', '.join(str(p) for p in written)}", err=True)
+        return
     if not assembly.origin_given:
         sink.error("no load address", None,
                    help="start the source with .org H'1000 (for example), or pass --load 0x1000")
@@ -162,8 +209,7 @@ def asm_command(source_filepath, output_filepath, load_address, exec_spec, cpu, 
     if inf:
         written.append(write_inf(output_filepath, acorn_name, assembly.origin, exec_address, len(assembly.image)))
     if listing_filepath:
-        # Source is read as Latin-1, one character to a byte, so this gives back its own bytes.
-        listing_filepath.write_text(format_listing(assembly), encoding="latin-1", errors="backslashreplace")
+        write_listing(assembly, listing_filepath)
         written.append(listing_filepath)
     if disc_filepath:
         try:

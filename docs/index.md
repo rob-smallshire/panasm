@@ -11,7 +11,7 @@ uv tool install panasm
 |---|---|
 | [Using panasm](usage.md) | The command line, diagnostics, and running programs under Acorn's Pandora |
 | [The assembly language](syntax.md) | Every directive, operand and expression |
-| [Examples](examples.md) | Two programs for an Acorn 32016, and the include file that they use |
+| [Examples](examples.md) | Programs for an Acorn 32016, under Pandora and Panos |
 | [Sources](sources.md) | Where the instruction data comes from, and how it was checked |
 
 To learn the processor itself, read the [NS32000 Guide](https://rob-smallshire.github.io/ns32000-guide/).

@@ -28,6 +28,8 @@ examples/hello.s: 21 bytes at H'1000, exec H'1000; wrote examples/hello, example
   rule, and a suggested fix.
 - **No 1980s limits**: symbols of any length, all characters significant; mnemonics
   case-insensitive, symbols case-sensitive.
+- **Object modules for Panos**, with `--format aof`: Acorn's linker combines them with modules from its
+  compilers, and with its C library.
 - **Exact encodings**: the shortest displacement for every value, found by iteration, and never
   a substituted instruction. Checked against every worked example in National's manuals.
 

@@ -15,11 +15,16 @@ import struct
 from dataclasses import dataclass, field
 
 from panasm import isa
+from panasm.aof import Mode, Reference
 from panasm.diagnostics import AssemblyError, Span, error, suggest
 from panasm.expr import K, Sym, Value, evaluate
 from panasm.lexer import T, Token
 from panasm.parser import (AbsoluteOp, ExprOp, ExternalOp, IndexedOp, ListOp, MemRelOp, Operand,
                            RegOp, RelativeOp, SymBaseOp, TosOp, WordOp, parse_operand)
+
+# The areas of an object module that the encoder treats specially.
+PROGRAM_KEY = ".program"
+STATIC_KEY = ".static"
 
 # Addressing mode codes (specification 2.4).
 MODE_REGREL = 0b01000
@@ -95,6 +100,12 @@ class Encoded:
     texts: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class LinkOp(Operand):
+    """A link table entry that panasm has allocated: EXT(index)+0."""
+    index: int
+
+
 class Encoder:
     """Encodes instructions for one assembler. `asm` provides symbol lookup, the location
     counter, displacement sizing, the processor set and diagnostics."""
@@ -157,6 +168,8 @@ class Encoder:
 
     def _encode(self, ins: isa.Instruction, stmt, groups, suffix_options) -> Encoded:
         operands = [parse_operand(g) for g in groups]
+        if self.asm.object_format and stmt.op_name == "LXPD" and operands:
+            operands[0] = LinkOp(operands[0].span, self.procedure_link(operands[0], "LXPD"))
         assigned = self._assign(ins, stmt, operands, suffix_options)
         word = ins.value
         gens: dict[str, Gen] = {}
@@ -347,6 +360,8 @@ class Encoder:
             hint = None
             if v.kind is K.ADDRESS:
                 hint = "a label is program-relative: use @label for its absolute address, or label[Rn:B] to index from it"
+                if self.asm.object_format:
+                    hint = "index from the label with label[Rn:B], or load its address into a register with ADDR"
             raise error(f"{what} must be a number, but this is {v.describe()}", node.span, help=hint)
         return self.disp(v.num, node.span, v.size)
 
@@ -381,13 +396,19 @@ class Encoder:
                 raise error("PC cannot be used as an operand by itself", span, help="the current location is *")
             raise error(f"{word} is a processor or MMU register name, not a general operand", span,
                         help="processor registers are reached with LPRi and SPRi, MMU registers with LMR and SMR")
+        if isinstance(syntax, LinkOp):
+            return Gen(MODE_EXTERNAL, span, ext=self.disp(syntax.index, span) + self.disp(0, span))
         if isinstance(syntax, AbsoluteOp):
             v = self.value(syntax.expr)
+            if v.known and v.kind in (K.ADDRESS, K.EXTERNAL) and self.asm.object_format:
+                raise error("a label's absolute address is not known until the program is linked", syntax.expr.span,
+                            help="leave out the @: the label alone gets the right addressing mode")
             if v.known and v.kind not in (K.NUMBER, K.ADDRESS):
                 raise error(f"an absolute address must be a number or label, but this is {v.describe()}",
                             syntax.expr.span)
             return Gen(MODE_ABSOLUTE, span, ext=self.disp(v.num, syntax.expr.span, v.size, v.known))
         if isinstance(syntax, ExternalOp):
+            self._reject_explicit_link(syntax)
             ext = self.disp_of(syntax.index, "a link table index", span)
             ext += self.disp_of(syntax.offset, "an external offset", span)
             return Gen(MODE_EXTERNAL, span, ext=ext)
@@ -403,6 +424,8 @@ class Encoder:
                 return Gen(MODE_MEMSPACE["SB"], span, ext=self.disp(0, span, known=False))
             if base.kind is K.REG and base.reg.startswith("R"):
                 return self._relative(syntax.disp, base.reg, syntax.base.span, span)
+            if base.kind is K.ADDRESS and base.area == STATIC_KEY:
+                base = Value(K.BASED, base.num, reg="SB", size=base.size)
             if base.kind is K.BASED and base.reg in MODE_MEMREL and base.inner is None:
                 ext = self.disp(base.num, syntax.base.span, base.size)
                 ext += self.disp_of(syntax.disp, "a displacement", span)
@@ -464,6 +487,8 @@ class Encoder:
             return Gen(MODE_PROGRAM, span, ext=self.disp(0, span, v.size, known=False))
         if v.kind is K.REG:
             return self._register_mode(v.reg, span, operand, ins, access, is_float)
+        if v.kind is K.EXTERNAL or (v.kind is K.ADDRESS and v.area not in (None, PROGRAM_KEY)):
+            return self._linked_operand(v, span)
         if v.kind is K.ADDRESS:
             return Gen(MODE_PROGRAM, span, ext=self.disp(v.num - self.asm.location, span, v.size))
         if v.kind is K.BASED:
@@ -498,6 +523,39 @@ class Encoder:
                             help=f"a {length}-byte immediate holds {lo} to {hi}")
             data = (n & ((1 << (8 * length)) - 1)).to_bytes(length, "big")
         return Gen(MODE_IMMEDIATE, span, ext=data, immediate=v.num if v.kind is K.NUMBER else None)
+
+    def _linked_operand(self, v: Value, span: Span) -> Gen:
+        """Data outside the code area: SB-relative, or through the link table."""
+        if v.kind is K.ADDRESS and v.area == STATIC_KEY:
+            return Gen(MODE_MEMSPACE["SB"], span, ext=self.disp(v.num, span, v.size))
+        if v.kind is K.ADDRESS:
+            ref = Reference(Mode.AREA, area=v.area)
+        elif v.external.procedure:
+            raise error(f"{v.describe()} is not data", span,
+                        help="call it with CXP, or load its descriptor with LXPD")
+        else:
+            ref = Reference(Mode.SYMBOL, module=v.external.module, name=v.external.name)
+        ext = self.disp(self.asm.link_index(ref), span) + self.disp(v.num, span, v.size)
+        return Gen(MODE_EXTERNAL, span, ext=ext)
+
+    def _reject_explicit_link(self, syntax: ExternalOp) -> None:
+        if self.asm.object_format:
+            raise error("EXT(n) cannot be used in an object module, whose link table panasm numbers itself",
+                        syntax.span, help="declare the symbol with .import or .importp, and use its name")
+
+    def procedure_link(self, syntax: Operand, what: str) -> int:
+        """The index of the link table entry holding a procedure's descriptor, allocating it if need be."""
+        if isinstance(syntax, ExternalOp):
+            self._reject_explicit_link(syntax)
+        v = self.value(syntax.expr) if isinstance(syntax, ExprOp) else None
+        if v is not None and not v.known:
+            return 0
+        ref = self.asm.procedure_reference(v, syntax.span) if v is not None else None
+        if ref is None:
+            raise error(f"{what} needs the name of a procedure"
+                        + (f", but this is {v.describe()}" if v is not None else ""), syntax.span,
+                        help="it must be a label in .program, or imported with .importp")
+        return self.asm.link_index(ref)
 
     @staticmethod
     def _symbol_note(syntax: ExprOp) -> str:
@@ -661,6 +719,10 @@ class Encoder:
             v = self.value(syntax.expr)
             if not v.known:
                 return 0, False
+            if v.kind is K.EXTERNAL or v.area not in (None, PROGRAM_KEY):
+                raise error(f"{ins.mnemonic} cannot reach {v.describe()}", syntax.span,
+                            notes=["a branch stays inside the module's own .program area"],
+                            help="call a procedure of another module with CXP")
             if v.kind is K.ADDRESS:
                 return v.num - self.asm.location, True
             if v.kind is K.NUMBER:
@@ -676,12 +738,15 @@ class Encoder:
         raise error(f"{ins.mnemonic}'s target must be a label or *±n", syntax.span)
 
     def cxp_index(self, syntax: Operand) -> int:
+        if self.asm.object_format:
+            return self.procedure_link(syntax, "CXP")
         if isinstance(syntax, ExternalOp) and syntax.offset is None:
             v = self.value(syntax.index)
             if v.known and v.kind is not K.NUMBER:
                 raise error("a link table index must be a number", syntax.index.span)
             return v.num
-        raise error("CXP's operand is written EXT(n), the link table index", syntax.span)
+        raise error("CXP's operand is written EXT(n), the link table index", syntax.span,
+                    help="to call a procedure by name, assemble an object module with --format aof")
 
     # --- warnings -----------------------------------------------------------------------
 

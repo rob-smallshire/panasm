@@ -29,7 +29,9 @@ that is, the Acorn file name, the load address, the execution address and the le
 
 | Option | Meaning |
 |---|---|
-| `-o FILE` | The binary to write. Default: the source without its extension |
+| `-o FILE` | The file to write. Default: the source without its extension, or with `.aof` for an object module |
+| `--format aof` | Produce an object module for Panos's linker instead of a flat binary (see below) |
+| `--timestamp TIME` | With `--format aof`: record a time in the object, as `now` or `"2026-12-31 23:59:59"` |
 | `--load ADDRESS` | The load address, if the source has no `.org`. Addresses may be written `0x1000`, `&1000`, `H'1000` or in decimal |
 | `--exec ADDRESS\|LABEL` | The execution address. Default: the source's `.entry`, otherwise the load address |
 | `--name NAME` | The Acorn file name. Default: the output's name in upper case. ADFS allows 10 characters, and DFS 7 |
@@ -140,6 +142,31 @@ any other Acorn filing system, so that `*RUN` loads each one at the right addres
 systems, `unzip` extracts the bytes but loses the addresses; oaknut-zip's `extract` keeps them
 as INF files.
 
+## Object modules for Panos
+
+Panos is the operating system of Acorn's 32016 second processor and Cambridge Workstation. Its `link`
+command combines object modules, from panasm or from Acorn's compilers, with libraries:
+
+```sh
+panasm asm examples/panos-hello.s --format aof -o phello.aof
+```
+
+Copy `phello.aof` to the machine as Panos's `phello-aof`, which on a DFS disc is `o.phello`. Then, in Panos:
+
+```
+-> link phello c,pas
+-> phello
+Hello from panasm: the answer is 42
+```
+
+A program that uses Acorn's C library needs both `c` and `pas`, and exports a procedure called `main`.
+[The assembly language](syntax.md#object-modules) describes the directives.
+
+The same source always gives the same object, because panasm records no time in it unless `--timestamp`
+asks for one. The linker accepts an object without a time. A listing (`-l`) shows the link table and the double
+words that the linker will fill. The options for load and execution addresses, INF files, disc images and
+ZIP archives don't apply to objects.
+
 ## Using panasm as a library
 
 ```python
@@ -154,3 +181,6 @@ if result is None:
 else:
     print(result.origin, result.image.hex(" "))
 ```
+
+With `output_format="aof"`, `image` is the object module's bytes, and `module` describes its areas, symbols and
+link table.

@@ -1,4 +1,4 @@
-"""Output files: the binary image, its INF sidecar, the listing, and ADFS and DFS disc images."""
+"""Output files: the binary image or object module, the INF sidecar, the listing, and ADFS and DFS disc images."""
 from __future__ import annotations
 
 import os
@@ -77,8 +77,14 @@ def read_program(filepath: Path) -> tuple[str, bytes, int, int]:
     return name, filepath.read_bytes(), meta.load_address, exec_address
 
 
+def write_listing(assembly: Assembly, listing_filepath: Path) -> None:
+    # Source is read as Latin-1, one character to a byte, so this gives back its own bytes.
+    listing_filepath.write_text(format_listing(assembly), encoding="latin-1", errors="backslashreplace")
+
+
 def format_listing(assembly: Assembly, bytes_per_line: int = 8) -> str:
-    """A listing: address, bytes and source for each statement, then the symbol table."""
+    """A listing: address, bytes and source for each statement, then the symbol table. In an object module,
+    addresses are offsets in the current area, and the linker's doublewords are shown as zero."""
     lines = []
     last_source = None
     for item in assembly.listing:
@@ -102,12 +108,20 @@ def format_listing(assembly: Assembly, bytes_per_line: int = 8) -> str:
     lines.append("; symbols")
     for name in sorted(assembly.symbols, key=str.lower):
         lines.append(f";   {name:24} {_value_text(assembly.symbols[name].value)}")
+    if assembly.module is not None:
+        lines += ["", "; link table"]
+        lines += [f";   {n:<4} {ref.describe()}" for n, ref in enumerate(assembly.module.links)]
+        lines += ["", "; relocated double words"]
+        lines += [f";   {area.key:12} {offset:06X}  {ref.describe()}"
+                  for area in assembly.module.areas.values() for offset, ref in area.relocations]
     return "\n".join(lines) + "\n"
 
 
 def _value_text(v) -> str:
     if v.kind is K.ADDRESS:
-        return f"H'{v.num:06X}  address"
+        return f"H'{v.num:06X}  address" + (f" in {v.area}" if v.area else "")
+    if v.kind is K.EXTERNAL:
+        return f"{v.external.name}  imported {'procedure' if v.external.procedure else 'data'}"
     if v.kind is K.NUMBER:
         return f"{v.num:<8}  number" + (f" (H'{v.num & 0xFFFFFFFF:X})" if v.num < 0 or v.num > 9 else "")
     if v.kind is K.FLOAT:

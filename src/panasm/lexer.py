@@ -57,6 +57,8 @@ _FLOATBITS = re.compile(r"([FLfl])'([0-9A-Za-z_]*)")
 _C_PREFIX = re.compile(r"0([xXbBoO])([0-9A-Za-z_]*)")
 _FLOAT = re.compile(r"[0-9][0-9_]*(\.[0-9][0-9_]*([Ee][+-]?[0-9]+)?|[Ee][+-]?[0-9]+)")
 _DECIMAL = re.compile(r"[0-9][0-9A-Za-z_]*")
+# The only directives with an = in them: .import name = 'external name'.
+ALIAS_DIRECTIVES = {".IMPORT", ".IMPORTP", ".EXPORT", ".EXPORTP", ".COMM"}
 _PUNCT = set("()[],:+-*/@")
 _DIGITS = {2: "01", 8: "01234567", 10: "0123456789", 16: "0123456789ABCDEF"}
 
@@ -183,6 +185,10 @@ def tokenize(source: SourceFile, line_number: int) -> list[Token]:
             hint = "comments start with ';'. An immediate needs no prefix: write MOVD 5, R0"
         elif ch == "$":
             hint = "the location counter is '*'; an immediate needs no prefix"
+        elif ch == "=" and any(t.kind is T.IDENT and t.text.upper() in ALIAS_DIRECTIVES for t in tokens):
+            tokens.append(Token(T.PUNCT, ch, span(start, pos + 1)))
+            pos += 1
+            continue
         elif ch == "=":
             hint = ("an immediate needs no prefix in National's syntax: write MOVD 5, R0 (Acorn's "
                     "assembler wrote =5); a symbol is bound with name: .equ value")
