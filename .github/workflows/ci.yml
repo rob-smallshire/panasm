@@ -126,12 +126,20 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Build it for Linux
-        # Static, so that it runs on any distribution.
+        # Static, so that it runs on any distribution. In Alpine, whose compiler and C library are for any x86-64
+        # processor: those of the runner's Ubuntu may be for x86-64-v3, which older ones can't run.
         if: runner.os == 'Linux'
+        run: >
+          docker run --rm -v "$PWD:/src" -w /src alpine:3.22 sh -c
+          "apk add -q gcc musl-dev &&
+          gcc -std=c89 -pedantic -Wall -Wextra -Werror -O2 -static -s -o panasm-c core/*.c"
+
+      - name: Run it on a basic x86-64 processor
+        if: matrix.name == 'linux-x86_64'
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools
-          musl-gcc -std=c89 -pedantic -Wall -Wextra -Werror -O2 -static -s -o panasm-c core/*.c
+          sudo apt-get install -y qemu-user
+          qemu-x86_64 -cpu qemu64 ./panasm-c -v -o hello examples/hello.s
 
       - name: Build it for macOS
         if: runner.os == 'macOS'
