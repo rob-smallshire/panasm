@@ -200,7 +200,7 @@ images, ZIP archives and listings need the Python package.
 
 It runs on Panos, compiled with [panos-pcc-ns32k](https://github.com/rob-smallshire/panos-pcc-ns32k), so a 32016
 second processor can assemble its own programs. There a name such as `$.source.hello-s` is understood as Panos
-means it.
+means it, and `.include "pandora.inc"` in it reads `$.source.pandora-inc`.
 
 ## Using panasm as a library
 

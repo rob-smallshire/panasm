@@ -99,8 +99,19 @@ static const char *leaf_of(const char *filename)
     return leaf;
 }
 
+/* Change a name such as common/pandora.inc to common.pandora-inc. */
+static void make_panos(char *filename)
+{
+    char *dot = strrchr(filename, '.'), *p;
+    if (dot && !strchr(dot, '/'))
+        *dot = '-';
+    for (p = filename; *p; p++)
+        if (*p == '/')
+            *p = '.';
+}
+
 /* An include file is looked for beside the file that includes it, then after each -I prefix, which should
- * end with the system's separator. */
+ * end with the system's separator. On Panos, a source may name it as on other systems. */
 static int include(void *context, const char *from, const char *wanted, const char **text, size_t *length,
                    const char **name)
 {
@@ -113,6 +124,8 @@ static int include(void *context, const char *from, const char *wanted, const ch
         filename = i < 0 ? joined(from, beside, wanted) : joined(prefixes[i], strlen(prefixes[i]), wanted);
         if (!filename)
             break;
+        if (is_panos(from) && !is_panos(wanted))
+            make_panos(filename + (strlen(filename) - strlen(wanted)));
         *text = pa_io_read(filename, length);
         *name = filename;
         if (*text)

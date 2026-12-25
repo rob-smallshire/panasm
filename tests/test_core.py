@@ -156,7 +156,8 @@ def test_the_program_names_a_module_after_its_source(standalone, tmp_path):
 def test_the_program_looks_for_includes_beside_the_source(standalone, tmp_path):
     (tmp_path / "sub.dir").mkdir()
     for filename, wanted, found in [("t.s", "a.s", "a.s"), ("sub.dir/t.s", "b.s", "sub.dir/b.s"),
-                                    ("$.source.t-s", "c-s", "$.source.c-s")]:
+                                    ("$.source.t-s", "c-s", "$.source.c-s"),
+                                    ("$.source.t-s", "sub/d.inc", "$.source.sub.d-inc")]:
         (tmp_path / found).write_text("NOP\n")
         (tmp_path / filename).write_text(f".org 0\n.include '{wanted}'\n")
         done = standalone("-o", "out", filename)
