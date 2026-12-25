@@ -25,6 +25,7 @@ uv run panasm asm examples/hello.s --disc /tmp/hello.ssd --boot
 - `src/panasm/isa.py`: the instruction table (`data/instructions.tsv`) and processor sets.
 - `src/panasm/output.py`, `cli.py`: output files, DFS and ADFS images (through oaknut), the command line.
 - `src/panasm/diagnostics.py`: spans, diagnostics and their rendering.
+- `core/`: the assembler in C89, for Panos and to replace the Python one; see `core/README.md`.
 
 ## Rules
 

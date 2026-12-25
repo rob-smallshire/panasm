@@ -1,0 +1,107 @@
+/* pa.h: the interface of panasm's core, an assembler for the NS32000 family.
+ *
+ * The core is C89 and does no input or output itself. The host gives it callbacks that fetch source
+ * text, take diagnostics and receive the output. See README.md.
+ */
+#ifndef PA_H
+#define PA_H
+
+#include <stddef.h>
+
+typedef unsigned int pa_u32;    /* 32 bits on every machine panasm runs on; patool.c checks */
+typedef int pa_i32;
+
+enum { PA_ERROR, PA_WARNING, PA_NOTE };
+
+#define PA_MAX_NOTES 4
+
+/* A place in the source. Columns count bytes from 0, and `end` is exclusive. */
+typedef struct {
+    int file;           /* for pa_file_name(), or -1 for no place */
+    int line;           /* from 1 */
+    int start, end;
+} pa_span;
+
+typedef struct {
+    int severity;
+    pa_span span;
+    const char *message;
+    const char *label;                  /* shown under the text concerned, or NULL */
+    const char *notes[PA_MAX_NOTES];
+    int nnotes;
+    const char *help;                   /* or NULL */
+    pa_span related;                    /* a second place, if related.file >= 0 */
+    const char *related_label;
+} pa_diag;
+
+/* What one statement assembled to, reported in the last pass. */
+typedef struct {
+    pa_span span;                       /* the whole line */
+    const char *area;                   /* in an object module, the area's name; otherwise NULL */
+    pa_u32 address;
+    int has_address;                    /* 0 inside a .dsect */
+    const unsigned char *data;
+    pa_u32 length;
+} pa_listing;
+
+typedef struct {
+    void *context;                      /* passed to each function */
+    /* Memory: realloc()'s contract, with size 0 to free. */
+    void *(*memory)(void *context, void *block, size_t size);
+    /* Fetch the file that .include names. `from` is the display name of the including file. On success
+     * return 1, with the text (which must stay in place until pa_free) and the display name. Otherwise
+     * return 0, and set *name to the places searched. */
+    int (*include)(void *context, const char *from, const char *wanted,
+                   const char **text, size_t *length, const char **name);
+    void (*diagnostic)(void *context, const pa_diag *diag);
+    void (*listing)(void *context, const pa_listing *line);     /* or NULL */
+} pa_host;
+
+typedef struct pa pa_state;
+
+typedef struct {
+    const char *cpu;                    /* NULL for the 32016 */
+    int object;                         /* produce an object module, not a flat binary */
+    int has_load;
+    pa_u32 load;                        /* the load address, if has_load */
+    int errata;                         /* warn about chips' bugs */
+    int warnings_as_errors;
+    int max_errors;
+    const char *module;                 /* the default module name */
+    const char *timestamp;              /* recorded in an object module; may be empty */
+    const char *info;                   /* the name and version of the assembler */
+} pa_options;
+
+void pa_default_options(pa_options *options);
+
+/* NULL if there is no memory, or the processor set is unknown. */
+pa_state *pa_new(const pa_host *host, const pa_options *options);
+void pa_free(pa_state *state);
+
+/* Define a numeric symbol before assembly. The name must stay in place until pa_free(). Returns 0 if out of memory. */
+int pa_define(pa_state *state, const char *name, pa_i32 value);
+
+/* Assemble a source text. Returns 1 on success, 0 if errors were reported. */
+int pa_assemble(pa_state *state, const char *name, const char *text, size_t length);
+
+/* After success: write the flat binary or object. `write` returns 0 to stop. */
+int pa_output(pa_state *state, int (*write)(void *context, const unsigned char *data, size_t length), void *context);
+
+/* After success, for a flat binary. */
+pa_u32 pa_origin(const pa_state *state);
+int pa_origin_given(const pa_state *state);
+pa_u32 pa_length(const pa_state *state);
+int pa_entry(const pa_state *state, pa_u32 *address);   /* 0 if there was no .entry */
+
+const char *pa_file_name(const pa_state *state, int file);
+const char *pa_line_text(const pa_state *state, pa_span span, int *length);
+pa_span pa_included_from(const pa_state *state, int file);
+int pa_error_count(const pa_state *state);
+int pa_warning_count(const pa_state *state);
+int pa_pass_count(const pa_state *state);
+size_t pa_peak_memory(const pa_state *state);           /* excluding the source texts */
+
+/* Processor sets, for i from 0; NULL after the last. */
+const char *pa_cpu_name(int i);
+
+#endif
