@@ -1,6 +1,6 @@
 """panasm: a modern assembler for the National Semiconductor NS32000 family."""
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 
 
 def main() -> None:
