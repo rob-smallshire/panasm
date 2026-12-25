@@ -1,7 +1,8 @@
 name: Release
 
 # Pushing a version tag (v0.1.0, ...) runs the whole CI workflow. Only if it passes
-# is panasm published to PyPI, and then its documentation to GitHub Pages. Create
+# is panasm published to PyPI, then its documentation to GitHub Pages, and the programs
+# for computers without Python, Panos's floppy among them, to GitHub's releases. Create
 # the tag with `uv run bump-my-version bump patch|minor|major`.
 
 on:
@@ -55,6 +56,41 @@ jobs:
 
       - name: Publish
         run: uv publish dist/*
+
+  github-release:
+    name: Publish the programs on GitHub
+    needs: [publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the programs that CI built and tested
+        uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          path: programs/
+          merge-multiple: true
+
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd programs && sha256sum -- * > SHA256SUMS)
+          cat > notes.md <<'EOF'
+          With Python: `uv tool install panasm`, from [PyPI](https://pypi.org/project/panasm/).
+
+          Without it, the files below have the assembler as one program that needs nothing else:
+
+          - `linux`, `macos` and `windows`: `panasm-c`, for modern computers. It is not signed, so macOS and Windows
+            may ask you to allow it.
+          - `panos.ssd`: `panasm` for Panos on Acorn's 32016 Second Processor, on a DFS floppy. Put it in drive 0 and
+            type `copy dfs::0.readme-txt` for instructions, or `dfs::0.install` to install it on a hard disc.
+
+          [Documentation](https://rob-smallshire.github.io/panasm/)
+          EOF
+          gh release create "$GITHUB_REF_NAME" programs/* --verify-tag --title "panasm ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md
 
   deploy-docs:
     name: Deploy docs to GitHub Pages

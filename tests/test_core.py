@@ -98,6 +98,9 @@ def test_damaged_programs_are_survived(seed):
 
 @pytest.fixture(scope="session")
 def program_filepath(tmp_path_factory):
+    """The program that PANASM_PROGRAM names, as CI does to test the one it will publish, or else a new one."""
+    if os.environ.get("PANASM_PROGRAM"):
+        return Path(os.environ["PANASM_PROGRAM"]).resolve(strict=True)
     if compiler() is None:
         pytest.skip("there is no C compiler")
     filepath = tmp_path_factory.mktemp("standalone") / ("panasm-c.exe" if os.name == "nt" else "panasm-c")
@@ -118,11 +121,7 @@ def test_the_program_makes_the_same_files_as_the_package(source_filepath, standa
     assert done.returncode == 0, done.stderr
     result = Assembler(sink=DiagnosticSink(), output_format="aof" if object_format else "binary").assemble_file(source_filepath)
     made = (tmp_path / "out").read_bytes()
-    if object_format:  # they record different versions, "panasm" and "panasm 1.2.3"
-        info = f"panasm {__version__}".encode()
-        assert made[11:] == result.image[11:].replace(bytes([len(info)]) + info, b"\x06panasm", 1)
-    else:
-        assert made == result.image
+    assert made == result.image  # and so both record the same version in an object
 
 
 def test_the_program_reports_errors(standalone, tmp_path):
@@ -134,7 +133,8 @@ def test_the_program_reports_errors(standalone, tmp_path):
     done = standalone("-load", "0x1000", "-o", "u.bin", "t.s")
     assert done.returncode == 1 and not (tmp_path / "u.bin").exists()
     assert done.stderr.splitlines()[0] == "t.s:2:13: error: undefined symbol 'extra'"
-    assert standalone("-o", "u.bin").returncode == 2
+    done = standalone("-o", "u.bin")
+    assert done.returncode == 2 and done.stderr.startswith(f"panasm {__version__}\nusage: ")
 
 
 def test_the_program_needs_a_load_address(standalone, tmp_path):
@@ -145,12 +145,13 @@ def test_the_program_needs_a_load_address(standalone, tmp_path):
 
 
 def test_the_program_names_a_module_after_its_source(standalone, tmp_path):
+    info = f"panasm {__version__}".encode()
     (tmp_path / "sub.dir").mkdir()
     for filename, name in [("hello.s", b"hello"), ("my-file.s", b"my-file"), ("sub.dir/hello.s", b"hello"),
                            ("hello-s", b"hello"), ("$.source.hello-s", b"hello")]:  # the last two as on Panos
         (tmp_path / filename).write_text("NOP\n")
         assert standalone("-aof", "-o", "out", filename).returncode == 0
-        assert bytes([len(name)]) + name + b"\x00\x06panasm" in (tmp_path / "out").read_bytes()
+        assert bytes([len(name)]) + name + b"\x00" + bytes([len(info)]) + info in (tmp_path / "out").read_bytes()
 
 
 def test_the_program_looks_for_includes_beside_the_source(standalone, tmp_path):

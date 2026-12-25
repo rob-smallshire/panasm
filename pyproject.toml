@@ -89,8 +89,8 @@ test-command = "pytest {project}/tests"
 archs = ["x86_64", "arm64"]
 
 # Releasing: `uv run bump-my-version bump patch|minor|major` edits the version in
-# both places it lives, relocks, commits and tags v<version>. Pushing the tag runs
-# .github/workflows/release.yml, which publishes to PyPI and deploys the docs.
+# the three places it lives, relocks, commits and tags v<version>. Pushing the tag runs
+# .github/workflows/release.yml, which publishes to PyPI and GitHub, and deploys the docs.
 [tool.bumpversion]
 current_version = "0.4.1"
 commit = true
@@ -110,3 +110,8 @@ replace = 'version = "{new_version}"'
 filename = "src/panasm/__init__.py"
 search = '__version__ = "{current_version}"'
 replace = '__version__ = "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "core/pa.h"
+search = 'PA_VERSION "{current_version}"'
+replace = 'PA_VERSION "{new_version}"'

@@ -102,6 +102,143 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  programs:
+    # The standalone program, for computers without Python. Each is tested where it was built.
+    name: Program for ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-latest }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: macos-universal, os: macos-latest }
+          - { name: windows-amd64, os: windows-latest, msvc: amd64 }
+          - { name: windows-arm64, os: windows-11-arm, msvc: arm64 }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          cache-dependency-glob: uv.lock
+
+      - name: Build it for Linux
+        # Static, so that it runs on any distribution.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          musl-gcc -std=c89 -pedantic -Wall -Wextra -Werror -O2 -static -s -o panasm-c core/*.c
+
+      - name: Build it for macOS
+        if: runner.os == 'macOS'
+        run: >
+          cc -std=c89 -pedantic -Wall -Wextra -Werror -O2 -arch x86_64 -arch arm64 -mmacosx-version-min=11.0
+          -o panasm-c core/*.c
+
+      - name: Build it for Windows
+        # /MT, so that it needs no runtime library to be installed.
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" ${{ matrix.msvc }}
+          cl /nologo /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /Fe:panasm-c.exe core\*.c
+
+      - name: Test it against the package
+        shell: bash
+        env:
+          PANASM_PROGRAM: ${{ runner.os == 'Windows' && 'panasm-c.exe' || 'panasm-c' }}
+        run: uv run --locked pytest -v tests/test_core.py
+
+      - name: Package it
+        shell: bash
+        run: uv run --no-sync python scripts/package-program.py panasm-c${{ runner.os == 'Windows' && '.exe' || '' }} ${{ matrix.name }} programs/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-${{ matrix.name }}
+          path: programs/*
+          if-no-files-found: error
+
+  panos:
+    # The program for Panos on the 32016 itself, on a DFS floppy. PCC compiles it here, and Acorn's linker links it on
+    # Panos, on an emulated BBC Micro. Then it is installed from the floppy and used there, as its readme says.
+    name: Floppy for Panos
+    # Beebium's Linux package needs glibc 2.41, which is newer than ubuntu-24.04's.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      # panos-pcc-ns32k expects PCC and panasm beside it.
+      - uses: actions/checkout@v7
+        with:
+          path: panasm
+
+      - uses: actions/checkout@v7
+        with:
+          repository: rob-smallshire/pcc
+          ref: d5207f668d3ec9f74e573d820c1e40abd4b4dce9  # the branch ns32k
+          path: pcc
+
+      - uses: actions/checkout@v7
+        with:
+          repository: rob-smallshire/panos-pcc-ns32k
+          ref: 06f2bdbb32f42a60472e65ff03db90a9f719c114  # the branch master
+          path: panos-pcc-ns32k
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          cache-dependency-glob: "*/uv.lock"
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bison flex
+
+      - name: Build the cross-compiler
+        working-directory: panos-pcc-ns32k
+        run: tools/build-pcc.sh
+
+      - name: Compile panasm, and link it on Panos
+        working-directory: panos-pcc-ns32k
+        run: PROGRAMS=panasm tools/build-self.sh
+
+      - name: Make the floppy
+        working-directory: panasm
+        run: |
+          mkdir programs
+          version="$(sed -nE 's/^#define PA_VERSION "([^"]+)"/\1/p' core/pa.h)"
+          uv run --locked python scripts/make-panos-disc.py ../panos-pcc-ns32k/build/self/panasm.rif \
+            ../panos-pcc-ns32k/LICENSE "programs/panasm-$version-panos.ssd"
+
+      - name: Install and use panasm from it on Panos
+        working-directory: panasm
+        run: |
+          cc -O2 -o panasm-c core/*.c
+          uv run --locked --project ../panos-pcc-ns32k python scripts/test-panos-disc.py \
+            programs/*.ssd panasm-c build/disc-test
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-panos
+          path: panasm/programs/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: logs-panos
+          path: |
+            panasm/build/**/*.transcript
+            panos-pcc-ns32k/build/**/*.txt
+            panos-pcc-ns32k/build/**/*.transcript
+
   docs:
     name: Build docs
     runs-on: ubuntu-latest

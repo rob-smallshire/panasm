@@ -180,7 +180,8 @@ static char *stem_of(const char *filename)
 
 static int usage(void)
 {
-    pa_io_error("usage: panasm [-aof] [-cpu name] [-load address] [-module name] [-I prefix] [-D name=value]\n"
+    pa_io_error("panasm " PA_VERSION "\n"
+                "usage: panasm [-aof] [-cpu name] [-load address] [-module name] [-I prefix] [-D name=value]\n"
                 "              [-no-errata] [-werror] [-v] -o output source\n");
     return 2;
 }

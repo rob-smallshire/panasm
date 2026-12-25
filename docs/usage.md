@@ -174,7 +174,10 @@ ZIP archives don't apply to objects.
 ## The standalone program
 
 The assembler that `panasm asm` uses also builds as a program of its own, which needs only a C89 compiler with
-32-bit `int`s. It accepts the same source, reports the same errors, and produces the same bytes. From a copy of
+32-bit `int`s. It accepts the same source, reports the same errors, and produces the same bytes.
+
+Each [release on GitHub](https://github.com/rob-smallshire/panasm/releases) has it ready to run for Linux, macOS and
+Windows, as `panasm-c`, and [for Panos](#panasm-on-panos). To build it yourself, from a copy of
 [the source](https://github.com/rob-smallshire/panasm):
 
 ```sh
@@ -198,9 +201,28 @@ cc -O2 -o panasm-c core/*.c
 Each message takes one line, with its notes and help indented below, and does not quote the source. INF files, disc
 images, ZIP archives and listings need the Python package.
 
-It runs on Panos, compiled with [panos-pcc-ns32k](https://github.com/rob-smallshire/panos-pcc-ns32k), so a 32016
-second processor can assemble its own programs. There a name such as `$.source.hello-s` is understood as Panos
-means it, and `.include "pandora.inc"` in it reads `$.source.pandora-inc`.
+(panasm-on-panos)=
+### On Panos
+
+A 32016 second processor can assemble its own programs. Each release has a DFS floppy for it, `panasm-VERSION-panos.ssd`,
+with the program, an installer and the examples. In Panos, with the floppy in drive 0:
+
+```text
+-> dfs::0.install
+-> panasm +aof +o greet.aof greet.s
+-> link greet c,pas
+-> greet
+Hello from panasm: the answer is 42
+```
+
+`copy dfs::0.readme-txt` shows the instructions. The options are those above, with `+` for the `-`, which Panos would take
+for an option of its own. For the same reason `greet.s` is typed for the file `greet-s`. With quotes round all the
+arguments, `panasm "-aof -o greet-aof greet-s"` works too. In a source, `.include "pandora.inc"` reads
+`pandora-inc`, from the source's own directory.
+
+It is compiled with [panos-pcc-ns32k](https://github.com/rob-smallshire/panos-pcc-ns32k), whose command `pcc` can use it.
+Each version is tested on Panos 1.40, emulated by [Beebium](https://github.com/rob-smallshire/beebium). It hasn't been
+tried on a real machine yet.
 
 ## Using panasm as a library
 

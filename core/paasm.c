@@ -660,7 +660,7 @@ void pa_default_options(pa_options *o)
     o->errata = 1;
     o->max_errors = 50;
     o->module = o->timestamp = "";
-    o->info = "panasm";
+    o->info = "panasm " PA_VERSION;
 }
 
 pa_state *pa_new(const pa_host *host, const pa_options *options)

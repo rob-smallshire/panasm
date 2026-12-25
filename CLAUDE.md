@@ -22,6 +22,8 @@ uv run panasm asm examples/hello.s --disc /tmp/hello.ssd --boot
 - `src/panasm/isa.py`: the instruction table (`data/instructions.tsv`) and processor sets. After changing
   either, run `uv run python core/gentab.py`, which generates the core's copy.
 - `src/panasm/output.py`, `cli.py`: output files, DFS and ADFS images (through oaknut), the command line.
+- `panos/`: the documents and installer on the floppy for Panos, which `scripts/make-panos-disc.py` makes and
+  `scripts/test-panos-disc.py` tests on an emulated machine. CI builds it with `panos-pcc-ns32k`, at a fixed commit.
 - `src/panasm/diagnostics.py`: spans, diagnostics and their rendering.
 
 ## Rules

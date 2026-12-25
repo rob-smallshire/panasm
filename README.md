@@ -41,8 +41,9 @@ uv tool install panasm
 
 or `pip install panasm`. It needs Python 3.12 or later.
 
-The assembler itself is written in C, and also builds as a small standalone program for machines without Python,
-[among them Panos](https://rob-smallshire.github.io/panasm/usage.html#the-standalone-program) on the 32016 itself.
+The assembler itself is written in C, and is also a small standalone program for machines without Python: download it for
+Linux, macOS or Windows from [the releases](https://github.com/rob-smallshire/panasm/releases). They have a floppy for
+[Panos](https://rob-smallshire.github.io/panasm/usage.html#panasm-on-panos) too, on the 32016 itself.
 
 ## Documentation
 
