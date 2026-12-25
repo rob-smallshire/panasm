@@ -7,6 +7,7 @@ import ctypes as C
 import os
 import shutil
 import subprocess
+import sysconfig
 import tempfile
 from functools import cache
 from pathlib import Path
@@ -57,6 +58,22 @@ def compiler() -> str | None:
     if os.environ.get("CC"):
         return os.environ["CC"]
     return next((path for name in ("cc", "gcc") if (path := shutil.which(name))), None)
+
+
+@cache
+def can_load_library() -> bool:
+    """Whether there is a C compiler, and this Python can load what it makes.
+
+    GitHub's Windows machines for ARM have a gcc for x86-64. Its programs run there, but its libraries cannot be
+    loaded into a Python for ARM.
+    """
+    cc = compiler()
+    if cc is None:
+        return False
+    if sysconfig.get_platform() != "win-arm64":
+        return True
+    target = subprocess.run([cc, "-dumpmachine"], capture_output=True, text=True, check=True).stdout
+    return target.startswith(("aarch64", "arm64"))
 
 
 @cache

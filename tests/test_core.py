@@ -9,20 +9,20 @@ from pathlib import Path
 
 import pytest
 
-from corelib import CORE_DIRPATH, C_FLAGS, Run, compiler
+from corelib import CORE_DIRPATH, C_FLAGS, Run, can_load_library, compiler
 from panasm import __version__, isa
 from panasm.assembler import Assembler
 from panasm.diagnostics import DiagnosticSink
 
 EXAMPLES_DIRPATH = CORE_DIRPATH.parent / "examples"
-needs_compiler = pytest.mark.skipif(compiler() is None, reason="there is no C compiler")
+needs_library = pytest.mark.skipif(not can_load_library(), reason="no C compiler makes libraries for this Python")
 
 
 def test_the_instruction_table_is_up_to_date():
     subprocess.run([sys.executable, str(CORE_DIRPATH / "gentab.py"), "--check"], check=True)
 
 
-@needs_compiler
+@needs_library
 def test_floating_point_constants_round_as_in_python():
     rng = random.Random(1)
     lines, expected = [], []
@@ -49,7 +49,7 @@ def literal(x: float) -> str:
     return text if "." in text or "E" in text else text + ".0"
 
 
-@needs_compiler
+@needs_library
 @pytest.mark.parametrize("text, object_format", [
     ((EXAMPLES_DIRPATH / "panos-hello.s").read_bytes(), True),
     (b"a: .byte 1, 2\n.include 'x'\nMOVD nosuch, R0\n.equ\nq: q: .double L'0\n" * 5, False),
@@ -80,7 +80,7 @@ def damaged_programs(seed, count):
         yield "\n".join("".join(line) for line in lines), rng.choice(list(isa.PROCESSOR_SETS)), rng.random() < 0.5
 
 
-@needs_compiler
+@needs_library
 @pytest.mark.parametrize("seed", range(4))
 def test_damaged_programs_are_survived(seed):
     """Both ways into the core give the same, and all memory is given back."""
