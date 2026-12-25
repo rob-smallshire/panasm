@@ -388,3 +388,14 @@ def test_any_byte_may_appear_in_a_comment(tmp_path):
 def test_a_digit_that_is_not_ascii_is_an_unexpected_character():
     (e,) = errors("MOVD \u00b2, R0")
     assert "unexpected character" in e.message
+
+
+def test_a_run_with_too_many_errors_stops_with_a_note():
+    result, sink = asm("\n".join(f"MOVD nosuch{i}, R0" for i in range(60)))
+    assert result is None
+    assert sink.error_count == 50
+    assert sink.diagnostics[-1].message == "too many errors; stopping"
+
+
+def test_a_symbol_can_be_bound_to_a_nan():
+    assert ok("nan: .equ F'7FC00000\n.float nan") == bytes.fromhex("0000C07F")

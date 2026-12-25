@@ -85,6 +85,11 @@ class Assembly:
         return self.origin + len(self.image)
 
 
+def _same_values(a: dict[str, Value], b: dict[str, Value]) -> bool:
+    """Whether two passes gave every symbol the same value. A NaN is not equal even to itself, but looks the same."""
+    return a.keys() == b.keys() and all(v == b[k] or repr(v) == repr(b[k]) for k, v in a.items())
+
+
 class Assembler(EvalContext):
     def __init__(self, cpu: str = isa.DEFAULT_PROCESSOR_SET, *, load_address: int | None = None,
                  include_dirpaths: list[Path] | None = None, defines: dict[str, int] | None = None,
@@ -130,7 +135,7 @@ class Assembler(EvalContext):
                 stmt.index = i
             for _ in range(MAX_PASSES):
                 symbols = self._run_pass(final=False)
-                converged = not self._grew and symbols == {k: s.value for k, s in self.prev_symbols.items()}
+                converged = not self._grew and _same_values(symbols, {k: s.value for k, s in self.prev_symbols.items()})
                 self.prev_symbols = self._symbols
                 if converged:
                     break

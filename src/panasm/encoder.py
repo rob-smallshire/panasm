@@ -343,7 +343,7 @@ class Encoder:
             raise error(f"the displacement {value} is outside the range of any displacement", span,
                         notes=[f"a 4-byte displacement holds {lo} to {hi}"])
         if known and size == 4 and self.pset.baseline_cpu and abs(value) > BASELINE_DISP_LIMIT:
-            self.asm.warn(f"the displacement {value} is beyond ±(2^24-1)", span,
+            self.asm.warn(f"the displacement {value} is beyond 2^24-1 in magnitude", span,
                           notes=["the 1984 ISR calls 4-byte displacements outside this range "
                                  "\"currently undefined\" (open issue OI-2)",
                                  "on an NS32016 Rev. K, branches with such displacements wrapped at 24 bits"])
@@ -726,7 +726,7 @@ class Encoder:
             if v.kind is K.ADDRESS:
                 return v.num - self.asm.location, True
             if v.kind is K.NUMBER:
-                raise error(f"{ins.mnemonic}'s target must be a label or *±n, not a number", syntax.span,
+                raise error(f"{ins.mnemonic}'s target must be a label or *+n, not a number", syntax.span,
                             help=f"to branch {v.num} bytes from this instruction, write *+{v.num}" if v.num >= 0
                             else f"to branch {-v.num} bytes back, write *-{-v.num}",
                             notes=["for an absolute address, use JUMP @address"])
@@ -735,7 +735,7 @@ class Encoder:
             v = self.value(syntax.disp) if syntax.disp else Value(K.NUMBER, 0)
             if v.kind is K.NUMBER:
                 return v.num, True
-        raise error(f"{ins.mnemonic}'s target must be a label or *±n", syntax.span)
+        raise error(f"{ins.mnemonic}'s target must be a label or *+n", syntax.span)
 
     def cxp_index(self, syntax: Operand) -> int:
         if self.asm.object_format:

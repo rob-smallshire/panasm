@@ -134,7 +134,7 @@ class DiagnosticSink:
             return
         self._seen.add(key)
         self.diagnostics.append(diagnostic)
-        if self.error_count >= self.max_errors:
+        if diagnostic.severity is Severity.ERROR and self.error_count >= self.max_errors:
             raise TooManyErrors()
 
     def error(self, message: str, span: Span | None = None, label: str = "", **kwargs) -> None:
