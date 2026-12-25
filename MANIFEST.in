@@ -1,0 +1,5 @@
+graft core
+graft tests
+graft examples
+include src/panasm/_core.c
+global-exclude __pycache__ *.py[co]

@@ -1,7 +1,8 @@
-/* pamain.c: a small command line for the core, meant for Panos.
+/* pamain.c: a small command line for the core, for Panos and other machines without Python.
  *
- *     panasm [-aof] [-cpu name] [-load address] [-I prefix] [-D name=value] [-o output] [-v] source
+ *     panasm [options] -o output source
  *
+ * usage() lists the options, and README.md explains them.
  * Messages take one line each: file, line, column and text, then any notes and help indented.
  */
 #include <stdlib.h>
@@ -14,15 +15,20 @@ static const char *prefixes[MAX_PREFIXES];
 static int nprefixes;
 static pa_state *state;
 
-static void say_number(unsigned long n)
+static void say_in(unsigned long n, unsigned radix)
 {
     char digits[24];
     int i = sizeof digits - 1;
     digits[i] = 0;
     do
-        digits[--i] = (char) ('0' + (int) (n % 10));
-    while ((n /= 10) != 0);
+        digits[--i] = "0123456789ABCDEF"[n % radix];
+    while ((n /= radix) != 0);
     pa_io_error(digits + i);
+}
+
+static void say_number(unsigned long n)
+{
+    say_in(n, 10);
 }
 
 static void say_place(pa_span span)
@@ -75,21 +81,34 @@ static char *joined(const char *a, size_t alen, const char *b)
     return s;
 }
 
+/* Panos writes adfs::0.$.source.hello-s, where others write source/hello.s. */
+static int is_panos(const char *filename)
+{
+    const char *hyphen = strrchr(filename, '-'), *dot = strrchr(filename, '.');
+    return hyphen && (!dot || hyphen > dot) && !strchr(filename, '/') && !strchr(filename, '\\');
+}
+
+/* The part of a filename after its directory. */
+static const char *leaf_of(const char *filename)
+{
+    const char *leaf = filename, *p;
+    int panos = is_panos(filename);
+    for (p = filename; *p; p++)
+        if (panos ? *p == '.' || *p == ':' : *p == '/' || *p == '\\')
+            leaf = p + 1;
+    return leaf;
+}
+
 /* An include file is looked for beside the file that includes it, then after each -I prefix, which should
  * end with the system's separator. */
 static int include(void *context, const char *from, const char *wanted, const char **text, size_t *length,
                    const char **name)
 {
     static char *searched;
-    size_t beside = strlen(from);
+    size_t beside = (size_t) (leaf_of(from) - from);
     char *filename;
     int i;
     (void) context;
-    while (beside && from[beside - 1] != '/' && from[beside - 1] != '.' && from[beside - 1] != ':')
-        beside--;
-    if (beside && from[beside - 1] == '.' && strchr(from, '/'))
-        while (beside && from[beside - 1] != '/')
-            beside--;
     for (i = -1; i < nprefixes; i++) {
         filename = i < 0 ? joined(from, beside, wanted) : joined(prefixes[i], strlen(prefixes[i]), wanted);
         if (!filename)
@@ -131,16 +150,11 @@ static int number(const char *text, pa_u32 *value)
     return 1;
 }
 
-/* The source's name without its directory and extension, which Panos writes as in adfs::0.$.hello-s. */
+/* The source's name without its directory and extension. */
 static char *stem_of(const char *filename)
 {
-    const char *start = filename, *end = NULL, *p;
+    const char *start = leaf_of(filename), *end = strrchr(start, is_panos(filename) ? '-' : '.');
     char *stem;
-    int panos = !strchr(filename, '/') && strrchr(filename, '-');
-    for (p = filename; *p; p++)
-        if (*p == '/' || *p == '\\' || (panos && (*p == '.' || *p == ':')))
-            start = p + 1;
-    end = strrchr(start, panos ? '-' : '.');
     if (!end || end == start)
         end = start + strlen(start);
     stem = malloc((size_t) (end - start) + 1);
@@ -164,6 +178,7 @@ int main(int argc, char **argv)
     const char *source = NULL, *output = NULL, *flag;
     pa_options options;
     pa_host host;
+    pa_u32 entry;
     char *text, *value, *stem = NULL;
     size_t length;
     int i, ndefines = 0, verbose = 0, ok;
@@ -230,9 +245,13 @@ int main(int argc, char **argv)
         return 1;
     }
     for (i = 0; i < ndefines; i++)
-        if (!pa_define(state, defines[i].name, (pa_i32) defines[i].value))
+        if (!pa_define(state, defines[i].name, defines[i].value, 0))
             return 1;
     ok = pa_assemble(state, source, text, length);
+    if (ok && !options.object && !pa_origin_given(state)) {
+        pa_io_error("error: no load address\n    help: start the source with .org, or use -load\n");
+        ok = 0;
+    }
     if (ok) {
         ok = pa_io_create(output);
         if (ok) {
@@ -252,6 +271,15 @@ int main(int argc, char **argv)
         pa_io_error(" bytes of memory and ");
         say_number((unsigned long) length);
         pa_io_error(" of source\n");
+        if (ok && !options.object) {
+            if (!pa_entry(state, &entry))
+                entry = pa_origin(state);
+            pa_io_error("load address 0x");
+            say_in((unsigned long) pa_origin(state), 16);
+            pa_io_error(", execution address 0x");
+            say_in((unsigned long) entry, 16);
+            pa_io_error("\n");
+        }
     }
     pa_free(state);
     free(text);

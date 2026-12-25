@@ -41,6 +41,9 @@ uv tool install panasm
 
 or `pip install panasm`. It needs Python 3.12 or later.
 
+The assembler itself is written in C, and also builds as a small standalone program for machines without Python,
+[among them Panos](https://rob-smallshire.github.io/panasm/usage.html#the-standalone-program) on the 32016 itself.
+
 ## Documentation
 
 - [Using panasm](https://rob-smallshire.github.io/panasm/usage.html): the command line, diagnostics, and running programs under
@@ -62,11 +65,14 @@ uv run pytest
 uv run --group docs sphinx-build -n -W docs docs/_build
 ```
 
+The assembler is in `core/`, in C89, so this needs a C compiler. `src/panasm` holds the Python package around it:
+the command line, the rendering of diagnostics, and disc images.
+
 The tests assemble every test vector of the specification (`tests/test_vectors.py`) and check
 the assembler's layout, symbols, directives, diagnostics and command line.
 
 To release, `uv run bump-my-version bump patch` (or `minor`, `major`) sets the version, commits and tags it.
-Pushing the tag runs the tests against the built wheel on Linux, macOS and Windows, then publishes to PyPI
+Pushing the tag builds wheels for Linux, macOS and Windows, runs the tests against them, then publishes to PyPI
 and updates the documentation.
 
 ## Licence

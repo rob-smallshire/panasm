@@ -40,6 +40,9 @@ typedef struct {
     const char *area;                   /* in an object module, the area's name; otherwise NULL */
     pa_u32 address;
     int has_address;                    /* 0 inside a .dsect */
+    const char *op;                     /* the operation, in upper case, or "" */
+    const char *symbol;                 /* the first label, or the symbol of a .equ; or NULL */
+    int symbol_length;
     const unsigned char *data;
     pa_u32 length;
 } pa_listing;
@@ -78,8 +81,9 @@ void pa_default_options(pa_options *options);
 pa_state *pa_new(const pa_host *host, const pa_options *options);
 void pa_free(pa_state *state);
 
-/* Define a numeric symbol before assembly. The name must stay in place until pa_free(). Returns 0 if out of memory. */
-int pa_define(pa_state *state, const char *name, pa_i32 value);
+/* Define a numeric symbol before assembly. `value` is in two's complement if `negative`. The name must stay
+ * in place until pa_free(). Returns 0 if out of memory. */
+int pa_define(pa_state *state, const char *name, pa_u32 value, int negative);
 
 /* Assemble a source text. Returns 1 on success, 0 if errors were reported. */
 int pa_assemble(pa_state *state, const char *name, const char *text, size_t length);
@@ -103,5 +107,50 @@ size_t pa_peak_memory(const pa_state *state);           /* excluding the source 
 
 /* Processor sets, for i from 0; NULL after the last. */
 const char *pa_cpu_name(int i);
+
+/* --- What was assembled, for a listing, after success. These are in paview.c, which a host that doesn't
+ * use them can leave out. Names have a length, and no zero at the end. Areas are known by their index. --- */
+
+enum { PA_NUMBER, PA_ADDRESS, PA_FLOAT, PA_REGISTER, PA_MODE, PA_IMPORT };      /* kinds of symbol */
+enum { PA_AREA_REF = 1, PA_SYMBOL_REF = 3, PA_PROCEDURE_REF = 4, PA_LOCAL_REF = 5 };    /* as in AOF */
+
+typedef struct {
+    pa_u32 value;                       /* in two's complement if negative */
+    int negative;
+} pa_integer;
+
+typedef struct {
+    const char *name;
+    int length;
+    int kind;
+    pa_integer number;                  /* PA_NUMBER, PA_ADDRESS, and the offset of a PA_MODE */
+    pa_u32 high, low;                   /* PA_FLOAT: the bits of the double */
+    int area;                           /* PA_ADDRESS in an object module; otherwise -1 */
+    const char *reg;                    /* PA_REGISTER, PA_MODE */
+    int memory_relative;                /* PA_MODE: number(inner(reg)) */
+    pa_integer inner;
+    const char *external;               /* PA_IMPORT: its name in the module that exports it */
+    int external_length;
+    int procedure;
+} pa_symbol;
+
+typedef struct {                        /* what a link table entry or a relocated double word holds */
+    int mode;
+    pa_integer offset;
+    int area;                           /* PA_AREA_REF; otherwise -1 */
+    const char *module, *name;          /* PA_SYMBOL_REF, PA_PROCEDURE_REF */
+    int module_length, name_length;
+} pa_reference;
+
+int pa_file_count(const pa_state *state);
+void pa_symbols(const pa_state *state, void (*each)(void *context, const pa_symbol *symbol), void *context);
+
+/* For an object module. */
+const char *pa_module_name(const pa_state *state, int *length);
+const char *pa_area_name(const pa_state *state, int area, pa_u32 *length, int *common);     /* NULL after the last */
+void pa_links(const pa_state *state, void (*each)(void *context, pa_u32 index, const pa_reference *ref),
+              void *context);
+void pa_relocations(const pa_state *state, int area,
+                    void (*each)(void *context, pa_u32 offset, const pa_reference *ref), void *context);
 
 #endif

@@ -1,7 +1,7 @@
-"""The C core, built as a shared library and called through ctypes, for comparison with the Python assembler.
+"""The C core, built as a shared library and called through ctypes.
 
-`compare(assembler, source, result, reported)` assembles the same source in C, and fails if anything
-differs: the bytes, the listing, or any part of any diagnostic.
+The package's own way in is the extension module. This one can make an allocation fail, and sees whether all
+memory is given back.
 """
 import ctypes as C
 import os
@@ -12,7 +12,6 @@ from functools import cache
 from pathlib import Path
 
 from panasm import __version__
-from panasm.diagnostics import Severity
 
 CORE_DIRPATH = Path(__file__).parents[1] / "core"
 COMMAND_LINE_FILENAMES = {"paio.c", "pamain.c"}
@@ -31,7 +30,8 @@ class Diag(C.Structure):
 
 class Listing(C.Structure):
     _fields_ = [("span", Span), ("area", C.c_char_p), ("address", C.c_uint), ("has_address", C.c_int),
-                ("data", C.c_void_p), ("length", C.c_uint)]
+                ("op", C.c_char_p),
+                ("symbol", C.c_void_p), ("symbol_length", C.c_int), ("data", C.c_void_p), ("length", C.c_uint)]
 
 
 MEMORY = C.CFUNCTYPE(C.c_void_p, C.c_void_p, C.c_void_p, C.c_size_t)
@@ -77,7 +77,7 @@ def library():
     lib.pa_file_name.restype = lib.pa_line_text.restype = C.c_char_p
     lib.pa_file_name.argtypes = [C.c_void_p, C.c_int]
     lib.pa_assemble.argtypes = [C.c_void_p, C.c_char_p, C.c_void_p, C.c_size_t]
-    lib.pa_define.argtypes = [C.c_void_p, C.c_char_p, C.c_int]
+    lib.pa_define.argtypes = [C.c_void_p, C.c_char_p, C.c_uint, C.c_int]
     lib.pa_output.argtypes = [C.c_void_p, WRITE, C.c_void_p]
     lib.pa_included_from.restype = Span
     lib.pa_included_from.argtypes = [C.c_void_p, C.c_int]
@@ -173,7 +173,7 @@ class Run:
         for symbol, value in (defines or {}).items():
             encoded = symbol.encode("latin-1")
             keep.append(encoded)
-            if not lib.pa_define(state, encoded, value):
+            if not lib.pa_define(state, encoded, value & 0xFFFFFFFF, value < 0):
                 lib.pa_free(state)
                 return
         buffer = C.create_string_buffer(text, len(text) or 1)
@@ -186,47 +186,3 @@ class Run:
             self.ok = bool(lib.pa_output(state, callbacks[4], None))
         lib.pa_free(state)
         assert not failures, failures
-
-
-def comparable(diagnostic) -> tuple:
-    def place(span):
-        return span and (span.source.display_name, span.line, span.start, span.end)
-    d = diagnostic
-    return (d.severity.value, d.message, place(d.span), d.label, list(d.notes), d.help,
-            [(place(span), label) for span, label in d.related])
-
-
-def compare(assembler, source, result, reported, settings) -> None:
-    """Check the C core against a finished Python assembly. `reported` holds the diagnostics that it added."""
-    if library() is None:
-        return
-    try:
-        text = source.text.encode("latin-1")
-    except UnicodeEncodeError:
-        return  # files are read as bytes, so only a test can do this
-    filepaths = {source.display_name: source.filepath}
-
-    def include(from_name, wanted):
-        here = filepaths[from_name].parent if filepaths[from_name] else Path.cwd()
-        candidates = [here / wanted] + [d / wanted for d in assembler.include_dirpaths]
-        for candidate in candidates:
-            if candidate.is_file():
-                filepaths[str(candidate)] = candidate
-                return True, str(candidate), candidate.read_bytes()
-        return False, ", ".join(str(c.parent) for c in candidates), b""
-
-    run = Run(text, source.display_name, cpu=assembler.pset.name, object_format=assembler.object_format,
-              load_address=assembler.load_address, errata=assembler.errata, module=assembler.default_module_name,
-              timestamp=assembler.timestamp, defines=assembler.defines, include=include, **settings)
-    assert run.diagnostics == [comparable(d) for d in reported]
-    assert run.ok == (result is not None)
-    assert not run.live, "memory was not freed"
-    if result is None:
-        return
-    assert run.image == result.image
-    assert run.listing == [(line.statement.line, line.address, line.data) for line in result.listing]
-    if not assembler.object_format:
-        assert (run.origin, run.origin_given, run.entry) == (result.origin, result.origin_given, result.entry)
-
-
-__all__ = ["Run", "Severity", "compare", "compiler", "library"]

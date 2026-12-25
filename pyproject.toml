@@ -16,6 +16,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Programming Language :: Assembly",
+    "Programming Language :: C",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
@@ -41,8 +42,21 @@ Issues = "https://github.com/rob-smallshire/panasm/issues"
 panasm = "panasm:main"
 
 [build-system]
-requires = ["uv_build>=0.12.3,<0.13.0"]
-build-backend = "uv_build"
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+panasm = ["data/*.tsv"]
+
+[tool.setuptools.exclude-package-data]
+panasm = ["*.c"]
+
+# What makes uv rebuild the extension module.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "setup.py" }, { file = "core/*.[ch]" }, { file = "src/panasm/_core.c" }]
 
 [dependency-groups]
 dev = [
@@ -64,6 +78,15 @@ default = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# The wheels that the CI workflow builds. Python 3.12's serves later versions too.
+[tool.cibuildwheel]
+build = "cp312-*"
+test-requires = "pytest"
+test-command = "pytest {project}/tests"
+
+[tool.cibuildwheel.macos]
+archs = ["x86_64", "arm64"]
 
 # Releasing: `uv run bump-my-version bump patch|minor|major` edits the version in
 # both places it lives, relocks, commits and tags v<version>. Pushing the tag runs

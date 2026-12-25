@@ -9,8 +9,7 @@ from pathlib import Path
 from oaknut.exception import OaknutException
 from oaknut.file.inf import format_trad_inf_line, read_inf_file, write_inf_file
 
-from panasm.assembler import Assembly
-from panasm.expr import K
+from panasm.assembler import Assembly, K
 
 ADFS_NAME_MAX = 10
 ADFS_BAD_CHARS = set(' .:*#$&@^%"\\|')
@@ -88,20 +87,19 @@ def format_listing(assembly: Assembly, bytes_per_line: int = 8) -> str:
     lines = []
     last_source = None
     for item in assembly.listing:
-        stmt = item.statement
-        if stmt.source is not last_source:
-            lines.append(f"; {stmt.source.display_name}")
-            last_source = stmt.source
-        text = stmt.source.line_text(stmt.line)
+        if item.source is not last_source:
+            lines.append(f"; {item.source.display_name}")
+            last_source = item.source
+        text = item.source.line_text(item.line)
         chunks = [item.data[i:i + bytes_per_line] for i in range(0, len(item.data), bytes_per_line)] or [b""]
-        shows_address = item.address is not None and (item.data or (stmt.labels and stmt.op_name != ".EQU"))
+        shows_address = item.address is not None and (item.data or (item.label and item.op_name != ".EQU"))
         address = f"{item.address:06X}" if shows_address else ""
-        if stmt.op_name == ".EQU" and stmt.labels and stmt.labels[0].name in assembly.symbols:
-            address = "=" + _value_text(assembly.symbols[stmt.labels[0].name].value).split()[0]
+        if item.op_name == ".EQU" and item.label in assembly.symbols:
+            address = "=" + _value_text(assembly.symbols[item.label].value).split()[0]
         for n, chunk in enumerate(chunks):
             hexes = " ".join(f"{b:02X}" for b in chunk)
             if n == 0:
-                lines.append(f"{address:6}  {hexes:{3 * bytes_per_line - 1}}  {stmt.line:5}  {text}")
+                lines.append(f"{address:6}  {hexes:{3 * bytes_per_line - 1}}  {item.line:5}  {text}")
             else:
                 lines.append(f"{item.address + n * bytes_per_line:06X}  {hexes}")
     lines.append("")

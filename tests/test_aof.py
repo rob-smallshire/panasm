@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from panasm import aof
 from panasm.assembler import Assembler
 from panasm.cli import main
 from panasm.diagnostics import DiagnosticSink, Severity, render
@@ -151,16 +150,21 @@ def error(text) -> str:
     (0, "00"), (127, "7F"), (128, "80 80"), (16383, "BF FF"), (16384, "C0 00 40 00"),
     ((1 << 29) - 1, "DF FF FF FF"), (1 << 29, "E0 00 00 00 20")])
 def test_unsigned_disp(value, encoded):
-    assert aof.udisp(value).hex(" ").upper() == encoded
-    assert Reader(aof.udisp(value)).disp() == value
+    """An area's length is one."""
+    if value:
+        image = asm(f".comm big, {value}")[0].image
+        assert bytes.fromhex("02" + encoded + "03") + b"big" in image  # after the alignment, before the name
+    assert Reader(bytes.fromhex(encoded)).disp() == value
 
 
 @pytest.mark.parametrize("value, encoded", [
     (63, "3F"), (64, "80 40"), (-64, "40"), (-65, "BF BF"), (8191, "9F FF"), (8192, "C0 00 20 00"),
     (-8193, "DF FF DF FF"), (1 << 28, "E0 00 00 00 10"), (-(1 << 31), "E0 00 00 00 80")])
 def test_signed_disp(value, encoded):
-    assert aof.sdisp(value).hex(" ").upper() == encoded
-    assert Reader(aof.sdisp(value)).disp(signed=True) == value
+    """An exported number is one."""
+    image = asm(f"size: .equ {value}\n.export size")[0].image
+    assert bytes.fromhex("05 00" + encoded + "04") + b"size" in image
+    assert Reader(bytes.fromhex(encoded)).disp(signed=True) == value
 
 
 # --- code and the link table ----------------------------------------------------------------

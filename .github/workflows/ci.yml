@@ -51,6 +51,57 @@ jobs:
         # --no-sync stops uv from reinstating the editable install.
         run: uv run --no-sync pytest -v
 
+  wheels:
+    # The wheels that a release publishes, each tested where it was built.
+    name: Wheels for ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-latest }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: macos, os: macos-latest }
+          - { name: windows-amd64, os: windows-latest }
+          - { name: windows-arm64, os: windows-11-arm }
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and test the wheels
+        uses: pypa/cibuildwheel@v4.4.0
+        env:
+          # Not the 32-bit ones, which the dependencies may not support.
+          CIBW_ARCHS_LINUX: native
+          CIBW_ARCHS_WINDOWS: native
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.name }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          cache-dependency-glob: uv.lock
+
+      - name: Build it, and a wheel from it
+        run: uv build --out-dir dist/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
   docs:
     name: Build docs
     runs-on: ubuntu-latest

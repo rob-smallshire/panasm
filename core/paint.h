@@ -162,7 +162,7 @@ typedef struct pa_sym {
     pa_sval value, old;
 } pa_sym;
 
-typedef struct pa_def { struct pa_def *next; const char *name; pa_i32 value; } pa_def;
+typedef struct pa_def { struct pa_def *next; const char *name; pa_num value; } pa_def;
 
 typedef struct {
     const char *module, *name;
@@ -377,7 +377,6 @@ void pa_start_tables(void);
 /* --- palex.c --- */
 void pa_start_words(void);
 void pa_tokenize(pa_state *a);
-int pa_toklen(pa_state *a, int tok);
 int pa_tokis(pa_state *a, const pa_tok *t, const char *word);   /* an identifier, in any case */
 int pa_decode(pa_state *a, const pa_tok *t, char *out);         /* a T_STRING's characters; returns the length */
 

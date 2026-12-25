@@ -1,8 +1,7 @@
 """Source locations and diagnostics.
 
-Every token carries a Span, so that every message can point at the exact text it is about.
-Diagnostics are collected rather than raised, so that one run reports as many independent
-problems as it can, and are rendered in the style of modern compilers:
+Every message can point at the exact text it is about, with a Span. Diagnostics are collected, so
+that one run reports as many independent problems as it can, and are rendered in the style of modern compilers:
 
     error: unknown mnemonic 'MOVZ'
       --> hello.s:12:9
@@ -14,7 +13,6 @@ problems as it can, and are rendered in the style of modern compilers:
 """
 from __future__ import annotations
 
-import difflib
 import enum
 import re
 from dataclasses import dataclass, field
@@ -84,35 +82,15 @@ class Diagnostic:
         return self
 
 
-class AssemblyError(Exception):
-    """Raised inside the assembler to abandon one statement. It carries the diagnostic."""
-
-    def __init__(self, diagnostic: Diagnostic):
-        super().__init__(diagnostic.message)
-        self.diagnostic = diagnostic
-
-
-def error(message: str, span: Span | None = None, label: str = "", *, help: str | None = None,
-          notes: list[str] | None = None, related: list | None = None) -> AssemblyError:
-    """Build an AssemblyError to raise: `raise error("...", span)`."""
-    return AssemblyError(Diagnostic(Severity.ERROR, message, span, label, list(notes or []), help,
-                                    list(related or [])))
-
-
-class TooManyErrors(Exception):
-    pass
-
-
 class DiagnosticSink:
-    """Collects diagnostics. A sink with `muted` set discards them: the assembler's early
-    passes run muted, and only the final pass reports."""
+    """Collects diagnostics, and holds the options that decide how the assembler reports them. With `muted`,
+    it discards them instead, and a failed assembly shows only in its result, None."""
 
     def __init__(self, max_errors: int = 50, warnings_as_errors: bool = False, muted: bool = False):
         self.diagnostics: list[Diagnostic] = []
         self.max_errors = max_errors
         self.warnings_as_errors = warnings_as_errors
         self.muted = muted
-        self._seen: set = set()
 
     @property
     def error_count(self) -> int:
@@ -122,42 +100,20 @@ class DiagnosticSink:
     def warning_count(self) -> int:
         return sum(1 for d in self.diagnostics if d.severity is Severity.WARNING)
 
-    def report(self, diagnostic: Diagnostic) -> None:
-        if self.muted or diagnostic.severity is Severity.NOTE and diagnostic.span is not None:
-            return  # a statement abandoned quietly, because of an error already reported
-        if diagnostic.severity is Severity.WARNING and self.warnings_as_errors:
-            diagnostic.severity = Severity.ERROR
-            diagnostic.notes.append("warnings are treated as errors (--warnings-as-errors)")
-        key = (diagnostic.severity, diagnostic.message,
-               diagnostic.span and (diagnostic.span.source.display_name, diagnostic.span.line, diagnostic.span.start))
-        if key in self._seen:
-            return
-        self._seen.add(key)
-        self.diagnostics.append(diagnostic)
-        if diagnostic.severity is Severity.ERROR and self.error_count >= self.max_errors:
-            raise TooManyErrors()
+    def extend(self, diagnostics: list[Diagnostic]) -> None:
+        """Take what the assembler reported, which has already applied the options."""
+        if not self.muted:
+            self.diagnostics.extend(diagnostics)
 
     def error(self, message: str, span: Span | None = None, label: str = "", **kwargs) -> None:
-        self.report(Diagnostic(Severity.ERROR, message, span, label, **kwargs))
+        self.extend([Diagnostic(Severity.ERROR, message, span, label, **kwargs)])
 
     def warning(self, message: str, span: Span | None = None, label: str = "", **kwargs) -> None:
-        self.report(Diagnostic(Severity.WARNING, message, span, label, **kwargs))
-
-
-def suggest(word: str, candidates, *, n: int = 3, case_insensitive: bool = True) -> str | None:
-    """A 'did you mean' phrase for `word`, or None if nothing is close."""
-    pool = list(candidates)
-    if case_insensitive:
-        upper = {c.upper(): c for c in pool}
-        matches = [upper[m] for m in difflib.get_close_matches(word.upper(), list(upper), n=n, cutoff=0.7)]
-    else:
-        matches = difflib.get_close_matches(word, pool, n=n, cutoff=0.7)
-    if not matches:
-        return None
-    quoted = [f"'{m}'" for m in matches]
-    if len(quoted) == 1:
-        return f"did you mean {quoted[0]}?"
-    return f"did you mean {', '.join(quoted[:-1])} or {quoted[-1]}?"
+        diagnostic = Diagnostic(Severity.WARNING, message, span, label, **kwargs)
+        if self.warnings_as_errors:
+            diagnostic.severity = Severity.ERROR
+            diagnostic.notes.append("warnings are treated as errors (--warnings-as-errors)")
+        self.extend([diagnostic])
 
 
 # --- rendering ------------------------------------------------------------------------------

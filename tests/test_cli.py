@@ -247,3 +247,17 @@ def test_a_listing_keeps_the_bytes_of_its_source(tmp_path):
     assert result.returncode == 0, result.stderr
     assert line in listing.read_bytes()
     assert not [w for w in result.stderr.splitlines() if "EncodingWarning" in w and "panasm" in w and "oaknut" not in w]
+
+
+def test_a_definition_must_fit_in_32_bits(tmp_path):
+    source = tmp_path / "prog.s"
+    source.write_text(".org 0\n.double x\n")
+    result = run("asm", source, "-D", "x=0x100000000")
+    assert result.exit_code == 2 and "does not fit in 32 bits" in result.output
+
+
+def test_max_errors_of_one_with_an_error_after_assembly(tmp_path):
+    source = tmp_path / "prog.s"
+    source.write_text("NOP\n")
+    result = run("asm", source, "--max-errors", "1")
+    assert result.exit_code == 1 and "no load address" in result.output

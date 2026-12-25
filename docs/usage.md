@@ -9,7 +9,10 @@ uv tool install panasm
 panasm --help
 ```
 
-or `pip install panasm`, in an environment with Python 3.12 or later.
+or `pip install panasm`, in an environment with Python 3.12 or later. There are ready-built packages for Linux,
+macOS and Windows. Elsewhere, installing it needs a C compiler.
+
+For a machine without Python there is [a smaller program](#the-standalone-program), written in C alone.
 
 ## Assembling
 
@@ -167,6 +170,38 @@ asks for one. The linker accepts an object without a time. A listing (`-l`) show
 words that the linker will fill. The options for load and execution addresses, INF files, disc images and
 ZIP archives don't apply to objects.
 
+(the-standalone-program)=
+## The standalone program
+
+The assembler that `panasm asm` uses also builds as a program of its own, which needs only a C89 compiler with
+32-bit `int`s. It accepts the same source, reports the same errors, and produces the same bytes. From a copy of
+[the source](https://github.com/rob-smallshire/panasm):
+
+```sh
+cc -O2 -o panasm-c core/*.c
+./panasm-c -load 0x1000 -v -o hello examples/hello.s
+```
+
+| Option | Meaning |
+|---|---|
+| `-o FILE` | The file to write. There is no default |
+| `-aof` | Produce an object module |
+| `-load ADDRESS` | The load address, as `0x1000` or in decimal |
+| `-cpu SET` | The processor set |
+| `-module NAME` | The object module's name. Default: from the source's name |
+| `-I PREFIX` | Where to look for `.include` files: put before their names, so it ends with a `/` (or on Panos, a `.`) |
+| `-D NAME=VALUE` | Define a symbol. Default value: 1 |
+| `-no-errata` | Do not warn about the chips' known bugs |
+| `-werror` | Treat warnings as errors |
+| `-v` | Say how much memory it used, and the load and execution addresses |
+
+Each message takes one line, with its notes and help indented below, and does not quote the source. INF files, disc
+images, ZIP archives and listings need the Python package.
+
+It runs on Panos, compiled with [panos-pcc-ns32k](https://github.com/rob-smallshire/panos-pcc-ns32k), so a 32016
+second processor can assemble its own programs. There a name such as `$.source.hello-s` is understood as Panos
+means it.
+
 ## Using panasm as a library
 
 ```python
@@ -182,5 +217,5 @@ else:
     print(result.origin, result.image.hex(" "))
 ```
 
-With `output_format="aof"`, `image` is the object module's bytes, and `module` describes its areas, symbols and
+With `output_format="aof"`, `image` is the object module's bytes, and `module` describes its areas and
 link table.

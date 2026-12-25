@@ -399,3 +399,52 @@ def test_a_run_with_too_many_errors_stops_with_a_note():
 
 def test_a_symbol_can_be_bound_to_a_nan():
     assert ok("nan: .equ F'7FC00000\n.float nan") == bytes.fromhex("0000C07F")
+
+
+def test_a_character_without_an_8_bit_code_may_only_be_in_a_comment():
+    assert ok(".byte 1 ; 2 \u2192 3") == b"\x01"
+    (e,) = errors(".byte 'a\u2192'")
+    assert "'\u2192' has no 8-bit code" in e.message and e.span.text == "\u2192"
+    (e,) = errors("NOP ; \u2192\n  .byte 'a;\u2192'")
+    assert (e.span.line, e.span.start) == (3, 11)
+    (e,) = errors("MOVD \u2192, R0")
+    assert e.message == "unexpected character '\u2192'"
+
+
+def test_defined_symbols_take_any_32_bit_number():
+    assert ok(".double top, low", defines={"top": 0xFFFFFFFF, "low": -(1 << 31)}).hex() == "ffffffff00000080"
+    with pytest.raises(ValueError, match="does not fit in 32 bits"):
+        Assembler(defines={"x": 1 << 32})
+
+
+def test_an_exception_while_including_is_passed_on(tmp_path, monkeypatch):
+    (tmp_path / "a.inc").write_text("NOP\n")
+    main = tmp_path / "main.s"
+    main.write_text(".org 0\n.include 'a.inc'\n")
+    original = type(main).read_bytes
+
+    def read_bytes(self):
+        if self.name == "a.inc":
+            raise PermissionError("not yours")
+        return original(self)
+
+    monkeypatch.setattr(type(main), "read_bytes", read_bytes)
+    with pytest.raises(PermissionError, match="not yours"):
+        Assembler(sink=DiagnosticSink()).assemble_file(main)
+
+
+def test_an_include_directory_may_have_any_name(tmp_path):
+    dirpath = tmp_path / "\u0142\u00f3d\u017a"
+    dirpath.mkdir()
+    (dirpath / "main.s").write_text(".include 'none.inc'\n")
+    sink = DiagnosticSink()
+    assert Assembler(sink=sink).assemble_file(dirpath / "main.s") is None
+    assert sink.diagnostics[0].notes == [f"searched: {dirpath}"]
+
+
+def test_a_muted_sink_discards_messages_but_not_failure():
+    sink = DiagnosticSink(muted=True)
+    assert Assembler(sink=sink).assemble_text(".org 0\nNOP\nFROB\n") is None
+    assert Assembler(sink=sink).assemble_text(".org 0\n.byte '\u2192'\n") is None
+    assert Assembler(sink=sink).assemble_text(".org 0\nNOP\n").image == b"\xa2"
+    assert sink.diagnostics == []

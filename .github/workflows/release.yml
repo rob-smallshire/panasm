@@ -43,8 +43,12 @@ jobs:
       - name: Refuse a tag that does not match the version
         run: bash scripts/check-tag-version.sh "${GITHUB_REF_NAME}"
 
-      - name: Build the sdist and wheel
-        run: uv build --out-dir dist/
+      - name: Fetch the sdist and the wheels that CI built and tested
+        uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist/
+          merge-multiple: true
 
       - name: Check that the metadata renders on PyPI
         run: uvx twine check --strict dist/*

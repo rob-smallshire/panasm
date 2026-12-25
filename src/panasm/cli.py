@@ -8,9 +8,8 @@ from pathlib import Path
 import click
 
 from panasm import __version__, isa
-from panasm.assembler import OUTPUT_FORMATS, Assembler
+from panasm.assembler import MAX_NUMBER, MIN_NUMBER, OUTPUT_FORMATS, Assembler, K
 from panasm.diagnostics import DiagnosticSink, render, render_summary
-from panasm.expr import K
 from panasm.output import (acorn_name_problem, check_disc, is_dfs_image, parse_address, read_program, write_binary,
                            write_disc, write_inf, write_listing, write_zip)
 
@@ -65,6 +64,8 @@ def _parse_define(text: str) -> tuple[str, int]:
             n = parse_address(value)
         except ValueError:
             raise click.BadParameter(f"'{value}' is not a number", param_hint="'-D'") from None
+    if not MIN_NUMBER <= n <= MAX_NUMBER:
+        raise click.BadParameter(f"'{value}' does not fit in 32 bits", param_hint="'-D'")
     return name, n
 
 

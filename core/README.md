@@ -1,13 +1,12 @@
 # panasm's core in C
 
-This is panasm's assembler in portable C89, so that it runs on Panos as well as on modern machines. It
-turns source text into a flat binary or an Acorn object module, and reports the same diagnostics as the
-Python assembler.
+This is panasm's assembler, in portable C89, so that it runs on Panos as well as on modern machines. It turns
+source text into a flat binary or an Acorn object module, and reports diagnostics. It has two users:
 
-The Python assembler in `src/panasm` is the reference, and is what the `panasm` package uses. The core
-is meant to replace it. Until then, a change to one needs the same change in the other: `tests/conftest.py`
-assembles every test's source with both, and compares the bytes, the listing and every part of every
-diagnostic.
+- the `panasm` Python package, through the extension module `src/panasm/_core.c`;
+- a small standalone program, `pamain.c`, which needs nothing else. `docs/usage.md` describes its options.
+
+It replaced an assembler written in Python, whose last release was panasm 0.3.1. The two gave the same results.
 
 | File | Contents |
 | --- | --- |
@@ -20,7 +19,8 @@ diagnostic.
 | `padir.c` | directives |
 | `paasm.c` | symbols, layout, passes |
 | `paaof.c` | Acorn object modules |
-| `paio.c`, `pamain.c` | files, and a small command line |
+| `paview.c` | symbols, links and relocations, for a listing |
+| `paio.c`, `pamain.c` | the standalone program: its files, and its command line |
 
 `patab.c` is generated from `src/panasm/data/instructions.tsv`, by `uv run python core/gentab.py`.
 
@@ -31,7 +31,10 @@ cc -std=c89 -O2 -o panasm-c core/*.c
 ./panasm-c -aof -o hello.aof examples/panos-hello.s
 ```
 
-A host that has its own files, such as an extension module, leaves out `paio.c` and `pamain.c`.
+The extension module leaves out `paio.c` and `pamain.c`. The standalone program doesn't call `paview.c`, so a build
+for a small machine can leave that out.
+
+`tests/test_core.py` checks that the program and the package agree.
 
 ## Rules
 

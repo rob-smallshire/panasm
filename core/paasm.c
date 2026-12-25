@@ -426,6 +426,9 @@ static void run_statement(pa_state *a)
         l.has_address = !a->in_dsect;
         l.length = a->areas[area].length - before;
         l.data = a->areas[area].data && !(a->areas[area].flags & AF_NOINIT) ? a->areas[area].data + before : NULL;
+        l.op = a->op >= 0 ? a->op_name : "";
+        l.symbol = a->label_count ? a->text + a->toks[a->label_first].start : NULL;
+        l.symbol_length = a->label_count ? a->toks[a->label_first].end - a->toks[a->label_first].start : 0;
         a->host.listing(a->host.context, &l);
     }
 }
@@ -608,7 +611,8 @@ static void run_pass(pa_state *a, int final)
     for (d = a->defines; d; d = d->next) {
         s = pa_intern(a, d->name, (int) strlen(d->name));
         s->kind = S_DEFINE;
-        pa_setnum(&v, d->value);
+        pa_setnum(&v, 0);
+        v.num = d->value;
         pa_pack(a, &s->value, &v);
     }
     walk(a, 0);
@@ -723,7 +727,7 @@ void pa_free(pa_state *a)
     a->host.memory(a->host.context, a, 0);
 }
 
-int pa_define(pa_state *a, const char *name, pa_i32 value)
+int pa_define(pa_state *a, const char *name, pa_u32 value, int negative)
 {
     pa_def *d;
     if (setjmp(a->stop))
@@ -731,7 +735,8 @@ int pa_define(pa_state *a, const char *name, pa_i32 value)
     d = pa_alloc(a, sizeof *d);
     d->next = NULL;
     d->name = name;
-    d->value = value;
+    d->value.hi = negative ? -1 : 0;
+    d->value.lo = value;
     *a->last_define = d;
     a->last_define = &d->next;
     return 1;
