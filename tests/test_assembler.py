@@ -376,3 +376,15 @@ def test_cg16_bb_needs_cmpb():
 def test_warnings_as_errors():
     sink = DiagnosticSink(warnings_as_errors=True)
     assert Assembler(sink=sink).assemble_text(".org 0\nMOVMD 0(R1), 0(R2), 6") is None
+
+
+def test_any_byte_may_appear_in_a_comment(tmp_path):
+    source = tmp_path / "test.s"
+    source.write_bytes(".org 0 ; \u00c5ngstr\u00f6m\fNOP\nNOP\n".encode())  # the first letter ends in the byte 85
+    result = Assembler(sink=DiagnosticSink()).assemble_file(source)
+    assert result is not None and result.image == b"\xa2"
+
+
+def test_a_digit_that_is_not_ascii_is_an_unexpected_character():
+    (e,) = errors("MOVD \u00b2, R0")
+    assert "unexpected character" in e.message

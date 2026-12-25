@@ -578,7 +578,7 @@ class Encoder:
         try:
             return struct.pack(">f" if length == 4 else ">d", x)
         except OverflowError:
-            raise error(f"{x} is too large for a 32-bit float", span) from None
+            raise error("this value is too large for a 32-bit float", span) from None
 
     # --- implied operands ---------------------------------------------------------------
 

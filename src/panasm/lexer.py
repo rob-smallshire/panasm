@@ -128,7 +128,7 @@ def tokenize(source: SourceFile, line_number: int) -> list[Token]:
             tokens.append(Token(T.IDENT, m.group(0), span(start, m.end())))
             pos = m.end()
             continue
-        if ch.isdigit():
+        if "0" <= ch <= "9":  # not isdigit(), which accepts a superscript 2
             m = _C_PREFIX.match(text, pos)
             if m:
                 radix = {"X": 16, "B": 2, "O": 8}[m.group(1).upper()]

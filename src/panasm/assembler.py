@@ -482,7 +482,7 @@ class Assembler(EvalContext):
                 try:
                     data = struct.pack("<f" if size == 4 else "<d", x)
                 except OverflowError:
-                    raise error(f"{x} is too large for a 32-bit float", node.span) from None
+                    raise error("this value is too large for a 32-bit float", node.span) from None
             else:
                 raise error(f"{stmt.op.text} needs a floating-point value, but this is {v.describe()}", node.span)
             out += data * count

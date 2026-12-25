@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import difflib
 import enum
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,7 +32,9 @@ class SourceFile:
     include_span: Span | None = None
 
     def __post_init__(self):
-        object.__setattr__(self, "lines", self.text.splitlines())
+        # Not splitlines(), which would also split at a form feed, and at the byte 85 of a UTF-8 character.
+        lines = re.split(r"\r\n|\r|\n", self.text)
+        object.__setattr__(self, "lines", lines if lines[-1] else lines[:-1])
 
     def line_text(self, line: int) -> str:
         return self.lines[line - 1] if 0 < line <= len(self.lines) else ""
