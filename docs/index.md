@@ -1,7 +1,8 @@
 # panasm
 
-A modern assembler for a legacy CPU: the National Semiconductor NS32000 family, in National's own
-assembly syntax.
+A modern assembler for the NS32000 family, which can produce flat binaries runnable from Acorn's Pandora, or object modules
+for Acorn's Panos. The panasm assembler uses National's own assembly syntax, and can be run on modern computers as a
+cross-assembler, or natively on Panos itself.
 
 ```sh
 uv tool install panasm
