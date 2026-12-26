@@ -41,9 +41,86 @@ uv tool install panasm
 
 or `pip install panasm`. It needs Python 3.12 or later.
 
-The assembler itself is written in C, and is also a small standalone program for machines without Python: download it for
-Linux, macOS or Windows from [the releases](https://github.com/rob-smallshire/panasm/releases). They have a floppy for
-[Panos](https://rob-smallshire.github.io/panasm/usage.html#panasm-on-panos) too, on the 32016 itself.
+The assembler itself is written in C, and is also a small standalone program, `panasm-c`, for machines without Python.
+[The releases](https://github.com/rob-smallshire/panasm/releases) have it for Linux, macOS and Windows, and on a floppy
+for Panos, Acorn's operating system for the 32016 itself.
+
+## Using panasm on macOS
+
+Linux and Windows are the same. Put this program for Acorn's Pandora ROM in `hello.s`:
+
+```
+OS_EXIT:   .equ  17                     ; Pandora's system calls
+OS_INLINE: .equ  21
+
+        .org    H'1000                  ; the load address
+        .entry  start
+
+start:  SVC                             ; write the string that follows
+        .byte   OS_INLINE, message_end - message
+message:
+        .byte   'Hello, world!'
+message_end:
+        SVC                             ; return to Pandora's prompt
+        .byte   OS_EXIT
+```
+
+Assemble it, and make a floppy that boots into it:
+
+```
+$ panasm asm hello.s --disc hello.ssd --boot
+hello.s: 18 bytes at H'1000, exec H'1000; wrote hello, hello.inf, hello.ssd
+```
+
+On a BBC Micro with a 32016 second processor, real or emulated, put `hello.ssd` in drive 0 and press SHIFT-BREAK. Or, at
+Pandora's `*` prompt:
+
+```
+*DISC
+*RUN HELLO
+Hello, world!
+```
+
+`panasm-c` makes the same binary, without the INF file or the disc image:
+
+```
+$ panasm-c -v -o hello hello.s
+```
+
+[Using panasm](https://rob-smallshire.github.io/panasm/usage.html) describes the other commands and options.
+
+## Using panasm on Panos
+
+Download `panasm-VERSION-panos.ssd` from [the releases](https://github.com/rob-smallshire/panasm/releases), and put it in
+drive 0. Start Panos, and install panasm and its examples on the hard disc:
+
+```
+-> dfs::0.install
+```
+
+The examples are then in the current directory. `greet-s` calls Acorn's C library to print a message. Assemble it,
+link it and run it:
+
+```
+-> panasm +aof +o greet.aof greet.s
+-> link greet c,pas
+-> greet
+Hello from panasm: the answer is 42
+```
+
+Three things differ from other systems:
+
+- **Options start with `+`**, as Panos would take `-` for an option of its own.
+- **Type `greet.s` for the file `greet-s`**, for the same reason. Or put quotes round all the arguments, and type them as
+  they are: `panasm "-aof -o greet-aof greet-s"`.
+- **`+o` is always needed**, as there is no default name for the output.
+
+Programs for Pandora can be assembled here too: `panasm +v +o hello hello.s` makes a flat binary, and shows its load and
+execution addresses. It won't run under Panos.
+
+`copy dfs::0.readme-txt` shows the instructions on the floppy, and [the
+documentation](https://rob-smallshire.github.io/panasm/usage.html#panasm-on-panos) has more. It is tested on an emulated
+machine, and hasn't been tried on a real one yet.
 
 ## Documentation
 
