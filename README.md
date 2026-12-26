@@ -43,9 +43,9 @@ The assembler itself is written in C, and is also a small standalone program, `p
 [The releases](https://github.com/rob-smallshire/panasm/releases) have it for Linux, macOS and Windows, and for
 Panos, Acorn's operating system for the 32016 itself.
 
-## Using panasm on macOS
+## Using panasm on macOS, Linux or Windows
 
-Linux and Windows are the same. Put this program for Acorn's Pandora ROM in `hello.s`:
+Put this program for Acorn's Pandora ROM in `hello.s`:
 
 ```
 OS_EXIT:   .equ  17                     ; Pandora's system calls
