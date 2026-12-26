@@ -641,6 +641,7 @@ static void assemble(pa_state *a)
     if (!a->opt.object)
         return;
     pa_resolve_exports(a);
+    pa_check_weaks(a);
     if (!a->has_module) {
         a->module = a->opt.module;
         a->module_length = (int) strlen(a->module);
@@ -684,6 +685,7 @@ pa_state *pa_new(const pa_host *host, const pa_options *options)
     a->used = a->peak = sizeof *a;
     a->last_sym = &a->first_sym;
     a->last_define = &a->defines;
+    a->last_weak = &a->weaks;
     for (i = 0; i < LINK_BUCKETS; i++)
         a->import_buckets[i] = -1;
     return a;

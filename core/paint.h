@@ -218,6 +218,13 @@ typedef struct {                /* an .export */
     pa_u32 value;
 } pa_export;
 
+typedef struct pa_weak {        /* a symbol of a .weak */
+    struct pa_weak *next;
+    const char *symbol;
+    unsigned short length;
+    pa_span span;
+} pa_weak;
+
 typedef struct {                /* one use of a source text: a file included twice has two */
     const char *name;
     const char *text;
@@ -319,6 +326,7 @@ struct pa {
     pa_link *links; int nlinks, links_room;
     int link_buckets[LINK_BUCKETS];
     pa_export *exports; int nexports, exports_room;
+    pa_weak *weaks, **last_weak;
     const char *module; int module_length, has_module;
     unsigned short *tags;       /* each area's number in the object, or 0 */
     int has_handler; pa_u32 handler;
@@ -423,6 +431,7 @@ int pa_procedure_ref(pa_state *a, const pa_value *v, int start, int end, pa_ref 
 void pa_start_areas(pa_state *a);
 int pa_name_problem(pa_state *a, const char *name, int length);         /* finishes a message, if there is one */
 void pa_resolve_exports(pa_state *a);
+void pa_check_weaks(pa_state *a);
 void pa_select(pa_state *a, int area);
 
 /* --- paaof.c --- */

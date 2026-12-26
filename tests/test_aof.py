@@ -343,6 +343,21 @@ def test_imports_may_repeat_and_follow_their_use():
     assert len(ok("CXP q\n.importp q\n.importp q").links) == 1
 
 
+@pytest.mark.parametrize("source", [
+    ".weak _f\n.exportp _f = 'f'\n_f: RXP 0",               # as PCC writes it
+    "_f: RXP 0\n.exportp _f = 'f'\n.weak _f",
+    ".weak _f, d\n.exportp _f = 'f'\n_f: RXP 0\n.static\nd: .double 1\n.export d",
+])
+def test_weak_definitions_are_ordinary_exports_with_a_warning(source):
+    sink = DiagnosticSink()
+    result = Assembler(sink=sink, output_format="aof").assemble_text(source)
+    plain = "\n".join(line for line in source.split("\n") if ".weak" not in line)
+    assert read(result.image).symbols == ok(plain).symbols
+    assert [d.severity for d in sink.diagnostics] == [Severity.WARNING] * (2 if ", d" in source else 1)
+    text = render(sink.diagnostics[0])
+    assert "'_f' cannot be weak" in text and "linking them is an error" in text
+
+
 # --- diagnostics ----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("source, expected", [
@@ -394,6 +409,14 @@ def test_imports_may_repeat_and_follow_their_use():
     (".import", "takes at least one symbol"),
     (".import 5", "expected a symbol"),
     (".export x = 'm':'x'\nx: NOP", "separate symbols with commas"),
+    (".weak x", "'x' is not defined in this file, and Acorn's linker has no weak references"),
+    (".weak x\n.importp x\nCXP x", "'x' is not defined in this file, and Acorn's linker has no weak references"),
+    (".weak x\nx: NOP", "'x' is weak, but is not exported"),
+    (".weak x\nx: NOP", "add .exportp x for a procedure or .export x for data"),
+    (".weak", ".weak takes symbols, separated by commas"),
+    (".weak 5", ".weak takes symbols, separated by commas"),
+    (".weak x y", ".weak takes symbols, separated by commas"),
+    (".weak sp", ".weak takes symbols, separated by commas"),
     (".comm x", "pairs of a name and a size"),
     (".comm x, 0", "must be a positive number"),
     (".comm x, 4, y = 'X', 4", "already declared"),
@@ -410,7 +433,7 @@ def test_diagnostics(source, expected):
 
 
 @pytest.mark.parametrize("line", [".module m", ".static", ".area a", ".import x", ".importp x", ".export x",
-                                  ".exportp x", ".comm x, 4", ".descriptor x", ".handler x"])
+                                  ".exportp x", ".weak x", ".comm x, 4", ".descriptor x", ".handler x"])
 def test_flat_binaries_have_no_object_directives(line):
     sink = DiagnosticSink()
     assert Assembler(sink=sink).assemble_text(".org 0\n" + line) is None

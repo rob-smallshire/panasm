@@ -3,7 +3,7 @@
 
 enum {
     D_DATA, D_SIGNED, D_FLOAT, D_BLOCK, D_ALIGN, D_ORG, D_ENTRY, D_DSECT, D_ENDSEG, D_PROGRAM, D_KNOWN,
-    D_STATIC, D_AREA, D_MODULE, D_IMPORT, D_IMPORTP, D_EXPORT, D_EXPORTP, D_COMM, D_DESCRIPTOR, D_HANDLER,
+    D_STATIC, D_AREA, D_MODULE, D_IMPORT, D_IMPORTP, D_EXPORT, D_EXPORTP, D_WEAK, D_COMM, D_DESCRIPTOR, D_HANDLER,
     D_IGNORED, D_LOC, D_PROC, D_FIELD
 };
 
@@ -13,6 +13,7 @@ static const struct { const char *name; pa_u8 what, size; } directives[] = {
     {".program", D_PROGRAM, 0}, {".static", D_STATIC, 0}, {".endseg", D_ENDSEG, 0},
     {".import", D_IMPORT, 0}, {".importp", D_IMPORTP, 0}, {".export", D_EXPORT, 0}, {".exportp", D_EXPORTP, 0},
     {".float", D_FLOAT, 4}, {".long", D_FLOAT, 8}, {".descriptor", D_DESCRIPTOR, 0}, {".comm", D_COMM, 0},
+    {".weak", D_WEAK, 0},
     {".sbyte", D_SIGNED, 1}, {".sword", D_SIGNED, 2}, {".sdouble", D_SIGNED, 4},
     {".blkq", D_BLOCK, 8}, {".blkf", D_BLOCK, 4}, {".blkl", D_BLOCK, 8},
     {".org", D_ORG, 0}, {".equ", D_KNOWN, 0}, {".entry", D_ENTRY, 0}, {".include", D_KNOWN, 0},
@@ -818,6 +819,62 @@ void pa_resolve_exports(pa_state *a)
     a->fail = NULL;
 }
 
+/* .weak, which compilers write. The object format has no weak symbols, so all it does is to say so. */
+static void weak(pa_state *a)
+{
+    const pa_tok *t;
+    pa_weak *w;
+    int i = 0, first, last;
+    do {
+        first = i < a->ngroups ? a->groups[2 * i] : 0;
+        last = i < a->ngroups ? a->groups[2 * i + 1] - 1 : -1;
+        t = &a->toks[first];
+        if (last != first || t->kind != T_IDENT || t->word) {
+            pa_err(a, last < first ? pa_ops_start(a) : t->start, last < first ? pa_ops_end(a) : a->toks[last].end,
+                   ".weak takes symbols, separated by commas");
+            pa_throw(a);
+        }
+        if (a->final) {                         /* its definition and export may come later */
+            w = pa_alloc(a, sizeof *w);
+            w->next = NULL;
+            w->symbol = a->text + t->start;
+            w->length = (unsigned short) (t->end - t->start);
+            w->span = pa_here(a, t->start, t->end);
+            *a->last_weak = w;
+            a->last_weak = &w->next;
+        }
+    } while (++i < a->ngroups);
+}
+
+/* Check the symbols of each .weak, once every symbol is defined and exported. */
+void pa_check_weaks(pa_state *a)
+{
+    const pa_weak *w;
+    const pa_sym *s;
+    int start, end;
+    for (w = a->weaks; w; w = w->next) {
+        a->file = w->span.file;
+        a->lineno = w->span.line;
+        start = w->span.start;
+        end = w->span.end;
+        s = pa_find(a, w->symbol, w->length);
+        if (!s || !s->kind || s->kind == S_IMPORT) {
+            pa_err(a, start, end, "'%S' is not defined in this file, and Acorn's linker has no weak references",
+                   w->symbol, w->length);
+            pa_help(a, "define it here, or if another module always does, use .importp or .import instead of .weak");
+        } else if (!s->exported) {
+            pa_err(a, start, end, "'%S' is weak, but is not exported", w->symbol, w->length);
+            pa_help(a, "add .exportp %S for a procedure or .export %S for data", w->symbol, w->length, w->symbol,
+                    w->length);
+        } else {
+            pa_warn(a, start, end, "'%S' cannot be weak, as Acorn's object format has no weak symbols", w->symbol,
+                    w->length);
+            pa_note(a, "it is an ordinary symbol: if another module defines it too, linking them is an error");
+        }
+        pa_report(a);
+    }
+}
+
 static void common(pa_state *a)
 {
     const pa_tok *t;
@@ -965,7 +1022,7 @@ void pa_directive(pa_state *a)
     }
     what = directives[i].what;
     size = directives[i].size;
-    if (what > D_BLOCK && what != D_EXPORT && what != D_EXPORTP && what != D_IGNORED)
+    if (what > D_BLOCK && what != D_EXPORT && what != D_EXPORTP && what != D_WEAK && what != D_IGNORED)
         a->varies = 1;
     if (what >= D_STATIC && what <= D_HANDLER && !a->opt.object) {
         pa_err(a, op_start(a), op_end(a), "%t is only for object modules", a->op);
@@ -1008,6 +1065,7 @@ void pa_directive(pa_state *a)
     case D_IMPORTP: imports(a, 1); break;
     case D_EXPORT: exports(a, 0); break;
     case D_EXPORTP: exports(a, 1); break;
+    case D_WEAK: weak(a); break;
     case D_COMM: common(a); break;
     case D_DESCRIPTOR: descriptors(a); break;
     case D_HANDLER: handler(a); break;

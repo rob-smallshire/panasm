@@ -347,6 +347,7 @@ each one's pieces in order, with no padding between them.
 | `.import s, ...` | Data and constants of other modules |
 | `.exportp s, ...` | Procedures: labels in `.program` |
 | `.export s, ...` | Data, which is a label in any area, or a constant, which is a number |
+| `.weak s, ...` | For compilers: symbols that are also exported. They are ordinary ones, with a warning, as Acorn's object format has no weak symbols. If two modules define the same one, linking them is an error. **extension** |
 | `.module name` | The module's name, which may be in quotes. Default: the source file's name without its extension |
 | `.entry label` | The program's entry point. A C program must not have one: the C library does. **extension** |
 | `.handler label` | The module's Panos event handler. **extension** |
