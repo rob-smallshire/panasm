@@ -61,6 +61,7 @@ cache-keys = [{ file = "pyproject.toml" }, { file = "setup.py" }, { file = "core
 [dependency-groups]
 dev = [
     "bump-my-version>=1.0",
+    "oaknut-disc>=16.1",
     "pytest>=9.2.0",
 ]
 docs = [

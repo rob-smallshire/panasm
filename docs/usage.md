@@ -204,8 +204,21 @@ images, ZIP archives and listings need the Python package.
 (panasm-on-panos)=
 ### On Panos
 
-A 32016 second processor can assemble its own programs. Each release has a DFS floppy for it, `panasm-VERSION-panos.ssd`,
-with the program, an installer and the examples. In Panos, with the floppy in drive 0:
+A 32016 second processor can assemble its own programs. Each [release](https://github.com/rob-smallshire/panasm/releases) has
+the program and the examples for it, in three forms:
+
+| File | For |
+|---|---|
+| `panasm-VERSION-panos.ssd` | Any machine: a DFS floppy. Put it in drive 0 and type `dfs::0.install` |
+| `panasm-VERSION-panos.adl` | A 32016 of 8 or 10 MHz: an ADFS floppy. Put it in drive 0 and type `adfs::4.$.install`. The ADFS for a 6 MHz 32016 can't read floppies |
+| `panasm-VERSION-panos.zip` | An Econet file server: unpack it as below |
+
+The installers put the program in `PanosLib` on the hard disc, and the examples in `$.panasm`, which becomes the current
+directory. The zip has two directories, `PanosLib` and `panasm`. Unpack it in the directory of the file server that has `PanosLib`, with
+an archiver that keeps RISC OS file types, such as SparkFS. Its `PanosLib` has only panasm, and must join the one that is
+there, not replace it.
+
+From the DFS floppy, for example:
 
 ```text
 -> dfs::0.install
@@ -215,14 +228,14 @@ with the program, an installer and the examples. In Panos, with the floppy in dr
 Hello from panasm: the answer is 42
 ```
 
-`copy dfs::0.readme-txt` shows the instructions. The options are those above, with `+` for the `-`, which Panos would take
+`copy readme-txt` then shows the instructions. The options are those above, with `+` for the `-`, which Panos would take
 for an option of its own. For the same reason `greet.s` is typed for the file `greet-s`. With quotes round all the
 arguments, `panasm "-aof -o greet-aof greet-s"` works too. In a source, `.include "pandora.inc"` reads
 `pandora-inc`, from the source's own directory.
 
 It is compiled with [panos-pcc-ns32k](https://github.com/rob-smallshire/panos-pcc-ns32k), whose command `pcc` can use it.
-Each version is tested on Panos 1.40, emulated by [Beebium](https://github.com/rob-smallshire/beebium). It hasn't been
-tried on a real machine yet.
+All three are tested on Panos 1.40, emulated by [Beebium](https://github.com/rob-smallshire/beebium), with a hard disc in
+place of the file server. They haven't been tried on a real machine or a real Econet yet.
 
 ## Using panasm as a library
 

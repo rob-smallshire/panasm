@@ -172,9 +172,10 @@ jobs:
           if-no-files-found: error
 
   panos:
-    # The program for Panos on the 32016 itself, on a DFS floppy. PCC compiles it here, and Acorn's linker links it on
-    # Panos, on an emulated BBC Micro. Then it is installed from the floppy and used there, as its readme says.
-    name: Floppy for Panos
+    # The program for Panos on the 32016 itself, on a DFS floppy, an ADFS one, and in a zip for a file server. PCC compiles
+    # it here, and Acorn's linker links it on Panos, on an emulated BBC Micro. Then it is installed from each of the three
+    # and used there, as its readme says.
+    name: Floppies and zip for Panos
     # Beebium's Linux package needs glibc 2.41, which is newer than ubuntu-24.04's.
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -189,7 +190,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: rob-smallshire/panos-pcc-ns32k
-          ref: v0.1.0
+          ref: v0.2.0
           path: panos-pcc-ns32k
 
       - name: Find which commit of PCC it needs
@@ -221,20 +222,26 @@ jobs:
         working-directory: panos-pcc-ns32k
         run: PROGRAMS=panasm tools/build-self.sh
 
-      - name: Make the floppy
+      - name: Make the floppies and the zip
         working-directory: panasm
         run: |
-          mkdir programs
-          version="$(sed -nE 's/^#define PA_VERSION "([^"]+)"/\1/p' core/pa.h)"
-          uv run --locked python scripts/make-panos-disc.py ../panos-pcc-ns32k/build/self/panasm.rif \
-            ../panos-pcc-ns32k/LICENSE "programs/panasm-$version-panos.ssd"
+          uv run --locked python scripts/make-panos-discs.py ../panos-pcc-ns32k/build/self/panasm.rif \
+            ../panos-pcc-ns32k/LICENSE programs
 
-      - name: Install and use panasm from it on Panos
+      - name: Install and use panasm from each on Panos
         working-directory: panasm
         run: |
           cc -O2 -o panasm-c core/*.c
-          uv run --locked --project ../panos-pcc-ns32k python scripts/test-panos-disc.py \
-            programs/*.ssd panasm-c build/disc-test
+          pids=
+          for kind in ssd adl zip; do
+            uv run --locked --project ../panos-pcc-ns32k python scripts/test-panos-discs.py \
+              programs/panasm-*-panos.$kind panasm-c build/disc-test-$kind >disc-test-$kind.txt 2>&1 &
+            pids="$pids $!"
+          done
+          status=0
+          for pid in $pids; do wait $pid || status=1; done
+          tail -n +1 disc-test-*.txt
+          exit $status
 
       - uses: actions/upload-artifact@v7
         with:

@@ -2,7 +2,7 @@ name: Release
 
 # Pushing a version tag (v0.1.0, ...) runs the whole CI workflow. Only if it passes
 # is panasm published to PyPI, then its documentation to GitHub Pages, and the programs
-# for computers without Python, Panos's floppy among them, to GitHub's releases. Create
+# for computers without Python, Panos among them, to GitHub's releases. Create
 # the tag with `uv run bump-my-version bump patch|minor|major`.
 
 on:
@@ -84,8 +84,13 @@ jobs:
 
           - `linux`, `macos` and `windows`: `panasm-c`, for modern computers. It is not signed, so macOS and Windows
             may ask you to allow it.
-          - `panos.ssd`: `panasm` for Panos on Acorn's 32016 Second Processor, on a DFS floppy. Put it in drive 0 and
-            type `copy dfs::0.readme-txt` for instructions, or `dfs::0.install` to install it on a hard disc.
+
+          For Panos, on Acorn's 32016 Second Processor, there is a choice of three, each with a `readme-txt`:
+
+          - `panos.ssd`: a DFS floppy, for any machine. Put it in drive 0 and type `dfs::0.install`.
+          - `panos.adl`: an ADFS floppy, for a 32016 of 8 or 10 MHz. Put it in drive 0 and type `adfs::4.$.install`.
+          - `panos.zip`: for an Econet file server. Unpack it there with an archiver that keeps RISC OS file types, such as
+            SparkFS, so that its `PanosLib` joins the one that is there.
 
           [Documentation](https://rob-smallshire.github.io/panasm/)
           EOF

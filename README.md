@@ -40,8 +40,8 @@ uv tool install panasm
 or `pip install panasm`. It needs Python 3.12 or later.
 
 The assembler itself is written in C, and is also a small standalone program, `panasm-c`, for machines without Python.
-[The releases](https://github.com/rob-smallshire/panasm/releases) have it for Linux, macOS and Windows, and on a floppy
-for Panos, Acorn's operating system for the 32016 itself.
+[The releases](https://github.com/rob-smallshire/panasm/releases) have it for Linux, macOS and Windows, and for
+Panos, Acorn's operating system for the 32016 itself.
 
 ## Using panasm on macOS
 
@@ -89,15 +89,22 @@ $ panasm-c -v -o hello hello.s
 
 ## Using panasm on Panos
 
-Download `panasm-VERSION-panos.ssd` from [the releases](https://github.com/rob-smallshire/panasm/releases), and put it in
-drive 0. Start Panos, and install panasm and its examples on the hard disc:
+[The releases](https://github.com/rob-smallshire/panasm/releases) have panasm for Panos in three forms:
 
-```
--> dfs::0.install
-```
+| File | For |
+|---|---|
+| `panasm-VERSION-panos.ssd` | Any machine: a DFS floppy. Put it in drive 0 and type `dfs::0.install` |
+| `panasm-VERSION-panos.adl` | A 32016 of 8 or 10 MHz: an ADFS floppy. Put it in drive 0 and type `adfs::4.$.install`. The ADFS for a 6 MHz 32016 can't read floppies |
+| `panasm-VERSION-panos.zip` | An Econet file server: unpack it as described below |
 
-The examples are then in the current directory. `greet-s` calls Acorn's C library to print a message. Assemble it,
-link it and run it:
+The installers put the program in `PanosLib` on the hard disc, and the examples in `$.panasm`, which becomes the current
+directory.
+
+The zip has two directories, `PanosLib` and `panasm`. Unpack it in the directory of the file server that has `PanosLib`, with
+an archiver that keeps RISC OS file types, such as SparkFS. Its `PanosLib` has only panasm, and must join the one that is
+there, not replace it. Then make its `panasm` the current directory.
+
+`greet-s`, one of the examples, calls Acorn's C library to print a message. Assemble it, link it and run it:
 
 ```
 -> panasm +aof +o greet.aof greet.s
@@ -116,9 +123,9 @@ Three things differ from other systems:
 Programs for Pandora can be assembled here too: `panasm +v +o hello hello.s` makes a flat binary, and shows its load and
 execution addresses. It won't run under Panos.
 
-`copy dfs::0.readme-txt` shows the instructions on the floppy, and [the
-documentation](https://rob-smallshire.github.io/panasm/usage.html#panasm-on-panos) has more. It is tested on an emulated
-machine, and hasn't been tried on a real one yet.
+`copy readme-txt` shows the instructions, and [the
+documentation](https://rob-smallshire.github.io/panasm/usage.html#panasm-on-panos) has more. All three are tested on an
+emulated machine, with a hard disc in place of the file server. They haven't been tried on a real one yet.
 
 ## Documentation
 

@@ -1,14 +1,8 @@
 PANASM @VERSION@: an assembler for the NS32000 family, for Panos
 
-TO INSTALL IT on a hard disc, with this floppy in drive 0:
+@INSTALL@
 
-   dfs::0.install
-
-That puts the program in $.PanosLib, so that you can type panasm in any
-directory, and the examples in $.panasm, which becomes the current one.
-Without a hard disc, type dfs::0.panasm instead of panasm.
-
-TO MAKE A PROGRAM FOR PANOS, as greet-s here shows:
+TO MAKE A PROGRAM FOR PANOS, such as the example greet-s:
 
    panasm +aof +o greet.aof greet.s
    link greet c,pas
@@ -47,12 +41,7 @@ if there are any.
 SPEED. On a 6 MHz 32016 it takes about 8 seconds to load, and then
 a minute for each 25 KB of source.
 
-ON THIS DISC
-  panasm-rif   the program          greet-s      an example for Panos
-  install-cmd  copies it all        hello-s      two examples
-  readme-txt   this file            count-s        for Pandora
-  licence-txt  the licences         pan-inc      Pandora's calls, which
-                                      install names pandora-inc
+@CONTENTS@
 
 The assembly language is National Semiconductor's. The manual is at
 https://rob-smallshire.github.io/panasm/
