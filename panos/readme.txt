@@ -39,7 +39,7 @@ An error gives the file, the line and the column. Nothing is written
 if there are any.
 
 SPEED. On a 6 MHz 32016 it takes about 8 seconds to load, and then
-a minute for each 25 KB of source.
+a minute for each 35 KB of source.
 
 @CONTENTS@
 
