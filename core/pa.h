@@ -60,7 +60,7 @@ typedef struct {
     void (*listing)(void *context, const pa_listing *line);     /* or NULL */
 } pa_host;
 
-#define PA_VERSION "0.7.1"
+#define PA_VERSION "0.7.2"
 
 typedef struct pa pa_state;
 
